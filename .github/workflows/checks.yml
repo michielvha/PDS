@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: vhco-pro/pwsh-ci-action@0d93cdc9722375b2e5423dd886c8e3878d4bebf0 # v0.1.1
+      - uses: vhco-pro/pwsh-ci-action@c03922ad66d0e68bc8d63dcb1fff5ad82673b2f7 # v0.1.2
         with:
           module-manifest: pwsh/module/PDS.psm1
           tests: pwsh/tests
