@@ -163,7 +163,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Publish the Release
-        uses: vhco-pro/gh-release-action@7d87a95717a08e5ada8b7291ab06813cd36427ef # v0.2.0
+        uses: vhco-pro/gh-release-action@c32e84265cb1f7ec228e9b7d75bed9e358076b6f # v0.2.3
         with:
           tag: ${{ needs.guard.outputs.tag }}
           files: |
