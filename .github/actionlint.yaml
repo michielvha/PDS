@@ -5,3 +5,9 @@ paths:
   .github/workflows/release.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  # GitHub's standard xcode-27 runner uses macOS 27 arm64. Until actionlint's
+  # bundled labels catch up, ignore only this confirmed hosted-runner label.
+  # https://blog.github.com/changelog/2026-10-15-xcode-27-runner-image-generally-available/
+  .github/workflows/security-checks.yml:
+    ignore:
+      - 'label "xcode-27" is unknown'

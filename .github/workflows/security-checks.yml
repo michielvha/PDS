@@ -1,0 +1,103 @@
+name: Security compliance native checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'bash/common/security/**'
+      - 'pwsh/module/Private/Security/**'
+      - 'pwsh/tests/SecurityCompliance.Tests.ps1'
+      - 'darwin/**'
+      - 'tests/security/**'
+      - '.github/workflows/security-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unix-native:
+    name: Unix security fixtures (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            system: Linux
+            release: '22.04'
+            architecture: x86_64
+          - runner: ubuntu-24.04
+            system: Linux
+            release: '24.04'
+            architecture: x86_64
+          - runner: macos-26
+            system: Darwin
+            release: '26'
+            architecture: arm64
+          - runner: macos-26-intel
+            system: Darwin
+            release: '26'
+            architecture: x86_64
+          - runner: xcode-27
+            system: Darwin
+            release: '27'
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm native OS and tool identity
+        shell: bash
+        env:
+          EXPECTED_SYSTEM: ${{ matrix.system }}
+          EXPECTED_RELEASE: ${{ matrix.release }}
+          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          test "$(uname -s)" = "$EXPECTED_SYSTEM"
+          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
+          if [[ "$EXPECTED_SYSTEM" == Darwin ]]; then
+            sw_vers
+            actual_release="$(sw_vers -productVersion)"
+            test "${actual_release%%.*}" = "$EXPECTED_RELEASE"
+          else
+            cat /etc/os-release
+            # The runner image provides this system-owned metadata file.
+            # shellcheck disable=SC1091
+            source /etc/os-release
+            test "$VERSION_ID" = "$EXPECTED_RELEASE"
+          fi
+          python3 --version
+          jq --version
+      - name: Run read-only policy and disposable artifact fixtures
+        shell: bash
+        run: |
+          python3 -B -m unittest discover -s tests/security -p test_support.py -v
+          python3 -B -m unittest discover -s tests/security -p test_artifacts.py -v
+
+  windows-native:
+    name: Windows security fixtures (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm native OS and tool identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $operatingSystem = Get-CimInstance -ClassName Win32_OperatingSystem
+          $operatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
+          $expected = if ($env:RUNNER_OS -eq 'Windows' -and '${{ matrix.runner }}' -eq 'windows-2022') { '20348' } else { '26100' }
+          if ($operatingSystem.BuildNumber -ne $expected) { throw 'Unexpected Windows build.' }
+          Get-Command jq -ErrorAction Stop | Select-Object Name, Version
+      - uses: vhco-pro/pwsh-ci-action@c03922ad66d0e68bc8d63dcb1fff5ad82673b2f7 # v0.1.2
+        with:
+          module-manifest: pwsh/module/PDS.psm1
+          tests: pwsh/tests
