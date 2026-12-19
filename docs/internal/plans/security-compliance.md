@@ -1,6 +1,7 @@
 ---
-status: planned
-status_description: "Owner accepted the independently reviewed baseline; implementation and native verification pending."
+status: in-progress
+status_description: "Implementation claimed; platform support, remediation and native verification in progress."
+branch: feat/security-compliance
 issue: https://github.com/michielvha/PDS/issues/74
 goal: "Administrators can use PDS to assess, harden and continuously verify their hosts against explicit, versioned security policies while preserving access and workload functionality."
 covers:
