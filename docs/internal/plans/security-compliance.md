@@ -1,6 +1,6 @@
 ---
-status: draft
-status_description: "Independent spec review clean; awaiting owner's acceptance of the reviewed baseline."
+status: planned
+status_description: "Owner accepted the independently reviewed baseline; implementation and native verification pending."
 issue: https://github.com/michielvha/PDS/issues/74
 goal: "Administrators can use PDS to assess, harden and continuously verify their hosts against explicit, versioned security policies while preserving access and workload functionality."
 covers:
@@ -215,6 +215,7 @@ None. The owner selected Linux, Windows and macOS and individually verified, rev
 | 2026-12-19 | R-1 | spec | `7ac69e025503f73a335c346b966f996831a06e10` | unknown | procedural | Four blocking and four should-fix findings; all applied in revision. Model identity not attested. |
 | 2026-12-19 | R-2 | spec | `fc7f065d37e574b749de9f09cad086a998e25410` | unknown | procedural | Two blocking and three should-fix findings; all applied in revision. Model identity not attested. |
 | 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | unknown | procedural | No findings. Model identity not attested. |
+| 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | n/a | n/a | accepted by owner |
 
 ### R-1
 
