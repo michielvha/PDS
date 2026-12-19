@@ -244,7 +244,7 @@ function Set-PdsSecurityJournal {
                 throw 'Journal changed before replacement.'
             }
             Assert-PdsSecurityDirectoryCurrent -Directory $Directory
-            [IO.File]::Replace($temporary, $path, $null)
+            [IO.File]::Replace($temporary, $path, [NullString]::Value)
             $temporary = $null
         }
         finally {

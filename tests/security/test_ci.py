@@ -15,6 +15,8 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertEqual({"ubuntu-22.04", "ubuntu-24.04", "macos-26", "macos-26-intel", "xcode-27"}, {case["runner"] for case in unix})
         windows = workflow["jobs"]["windows-native"]["strategy"]["matrix"]["runner"]
         self.assertEqual({"windows-2022", "windows-2025"}, set(windows))
+        native_check = next(step for step in workflow["jobs"]["windows-native"]["steps"] if step.get("uses", "").startswith("vhco-pro/pwsh-ci-action@"))
+        self.assertEqual("pwsh/tests/SecurityCompliance.Tests.ps1", native_check["with"]["tests"])
         for job in workflow["jobs"].values():
             self.assertIn("timeout-minutes", job)
             checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))

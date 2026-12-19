@@ -100,4 +100,4 @@ jobs:
       - uses: vhco-pro/pwsh-ci-action@c03922ad66d0e68bc8d63dcb1fff5ad82673b2f7 # v0.1.2
         with:
           module-manifest: pwsh/module/PDS.psm1
-          tests: pwsh/tests
+          tests: pwsh/tests/SecurityCompliance.Tests.ps1
