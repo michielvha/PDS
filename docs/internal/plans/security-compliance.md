@@ -1,7 +1,7 @@
 ---
 status: draft
-status_description: "Full feature scope being specified; tracking issue and reviewed baseline pending."
-issue: null
+status_description: "Tracking issue filed; platform and remediation decisions and independent review pending."
+issue: https://github.com/michielvha/PDS/issues/74
 goal: "Administrators can use PDS to assess, harden and continuously verify their hosts against explicit, versioned security policies while preserving access and workload functionality."
 covers:
   - bash/common/security/
