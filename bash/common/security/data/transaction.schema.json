@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pds:security:v1:transaction.schema.json",
+  "title": "PDS Security transaction",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "transaction_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+    },
+    "plan_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+    },
+    "plan_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "host_binding": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "scope": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/scope"
+    },
+    "state": {
+      "enum": [
+        "prepared",
+        "applying",
+        "verified",
+        "failed",
+        "rolled_back",
+        "recovery_required"
+      ]
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "journal": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "resource": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "enum": [
+              "prepared",
+              "applying",
+              "applied",
+              "verified",
+              "failed",
+              "rolled_back",
+              "recovery_required"
+            ]
+          },
+          "before": {
+            "$ref": "urn:pds:security:v1:common.schema.json#/$defs/value_snapshot"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "urn:pds:security:v1:common.schema.json#/$defs/value_snapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_owner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "action_id",
+          "resource",
+          "state",
+          "before",
+          "after",
+          "previous_owner",
+          "verification"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "transaction_id",
+    "plan_id",
+    "plan_digest",
+    "host_binding",
+    "scope",
+    "state",
+    "started_at",
+    "updated_at",
+    "journal"
+  ],
+  "additionalProperties": false
+}

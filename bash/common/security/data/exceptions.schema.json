@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pds:security:v1:exceptions.schema.json",
+  "title": "PDS Security exceptions",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:pds:security:v1:common.schema.json#/$defs/exception"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "exceptions"
+  ],
+  "additionalProperties": false
+}

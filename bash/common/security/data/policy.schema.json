@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pds:security:v1:policy.schema.json",
+  "title": "PDS Security policy",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/target"
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:pds:security:v1:common.schema.json#/$defs/provider_reference"
+      },
+      "minItems": 1
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "expected": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "id",
+          "required",
+          "selected",
+          "expected"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "revision",
+    "target",
+    "providers",
+    "rules"
+  ],
+  "additionalProperties": false
+}

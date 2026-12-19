@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pds:security:v1:plan.schema.json",
+  "title": "PDS Security plan",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "plan_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "host_binding": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "scope": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/scope"
+    },
+    "policy": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/policy_reference"
+    },
+    "report_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+    },
+    "report_digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:pds:security:v1:common.schema.json#/$defs/tool_reference"
+      },
+      "minItems": 1
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:pds:security:v1:common.schema.json#/$defs/control_id"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "resource": {
+            "type": "string",
+            "minLength": 1
+          },
+          "before": {
+            "$ref": "urn:pds:security:v1:common.schema.json#/$defs/value_snapshot"
+          },
+          "desired": {
+            "anyOf": [
+              {
+                "$ref": "urn:pds:security:v1:common.schema.json#/$defs/scalar"
+              },
+              {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "$ref": "urn:pds:security:v1:common.schema.json#/$defs/control_id"
+                },
+                "additionalProperties": {
+                  "$ref": "urn:pds:security:v1:common.schema.json#/$defs/scalar"
+                }
+              }
+            ]
+          },
+          "previous_owner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "privilege": {
+            "enum": [
+              "elevated"
+            ]
+          },
+          "side_effects": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "recovery": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verification": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "controls",
+          "resource",
+          "before",
+          "desired",
+          "previous_owner",
+          "privilege",
+          "side_effects",
+          "recovery",
+          "verification"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "plan_id",
+    "created_at",
+    "host_binding",
+    "scope",
+    "policy",
+    "report_id",
+    "report_digest",
+    "tools",
+    "actions"
+  ],
+  "additionalProperties": false
+}

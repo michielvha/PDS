@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "controls": [
+    {
+      "id": "linux.aslr",
+      "platform": "linux",
+      "expected": 2,
+      "resource": "linux:sysctl:kernel.randomize_va_space"
+    },
+    {
+      "id": "linux.protected-hardlinks",
+      "platform": "linux",
+      "expected": 1,
+      "resource": "linux:sysctl:fs.protected_hardlinks"
+    },
+    {
+      "id": "linux.protected-symlinks",
+      "platform": "linux",
+      "expected": 1,
+      "resource": "linux:sysctl:fs.protected_symlinks"
+    },
+    {
+      "id": "linux.ssh-password-auth",
+      "platform": "linux",
+      "expected": "no",
+      "resource": "linux:sshd:PasswordAuthentication",
+      "management_sensitive": true
+    },
+    {
+      "id": "linux.ssh-interactive-auth",
+      "platform": "linux",
+      "expected": "no",
+      "resource": "linux:sshd:KbdInteractiveAuthentication",
+      "management_sensitive": true
+    },
+    {
+      "id": "linux.ssh-public-key-auth",
+      "platform": "linux",
+      "expected": "yes",
+      "resource": "linux:sshd:PubkeyAuthentication",
+      "management_sensitive": true
+    },
+    {
+      "id": "linux.ssh-root-login",
+      "platform": "linux",
+      "expected": "no",
+      "resource": "linux:sshd:PermitRootLogin",
+      "management_sensitive": true
+    },
+    {
+      "id": "windows.logon-inactivity",
+      "platform": "windows",
+      "expected": 900,
+      "resource": "windows:local-policy:logon-inactivity"
+    },
+    {
+      "id": "windows.firewall-enabled",
+      "platform": "windows",
+      "expected": true,
+      "resource": "windows:firewall:enabled",
+      "management_sensitive": true
+    },
+    {
+      "id": "windows.process-creation-audit",
+      "platform": "windows",
+      "expected": true,
+      "resource": "windows:audit:process-creation-success"
+    },
+    {
+      "id": "macos.firewall-enabled",
+      "platform": "macos",
+      "expected": true,
+      "resource": "macos:firewall:enabled",
+      "management_sensitive": true
+    },
+    {
+      "id": "macos.firewall-stealth",
+      "platform": "macos",
+      "expected": true,
+      "resource": "macos:firewall:stealth",
+      "management_sensitive": true
+    },
+    {
+      "id": "macos.network-time",
+      "platform": "macos",
+      "expected": true,
+      "resource": "macos:network-time:enabled"
+    }
+  ]
+}

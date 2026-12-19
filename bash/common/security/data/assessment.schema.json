@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:pds:security:v1:assessment.schema.json",
+  "title": "PDS Security assessment",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "pds_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "host": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/host"
+    },
+    "scope": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/scope"
+    },
+    "policy": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/policy_reference"
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profile": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "outcome": {
+            "$ref": "urn:pds:security:v1:common.schema.json#/$defs/policy_outcome"
+          },
+          "coverage": {
+            "enum": [
+              "complete",
+              "partial",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "profile",
+          "content_digest",
+          "outcome",
+          "coverage"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:pds:security:v1:common.schema.json#/$defs/artifact"
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$"
+          },
+          "assessment": {
+            "$ref": "urn:pds:security:v1:common.schema.json#/$defs/assessment_outcome"
+          },
+          "remediation": {
+            "$ref": "urn:pds:security:v1:common.schema.json#/$defs/remediation_capability"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "excluded": {
+            "type": "boolean"
+          },
+          "waiver": {
+            "anyOf": [
+              {
+                "$ref": "urn:pds:security:v1:common.schema.json#/$defs/exception"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "$ref": "urn:pds:security:v1:common.schema.json#/$defs/relative_path"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "id",
+          "assessment",
+          "remediation",
+          "selected",
+          "required",
+          "excluded",
+          "waiver",
+          "expected",
+          "observed",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "policy_outcome": {
+      "$ref": "urn:pds:security:v1:common.schema.json#/$defs/policy_outcome"
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "started_at",
+    "finished_at",
+    "pds_revision",
+    "host",
+    "scope",
+    "policy",
+    "providers",
+    "artifacts",
+    "checks",
+    "policy_outcome"
+  ],
+  "additionalProperties": false
+}
