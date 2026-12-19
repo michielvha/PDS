@@ -1,6 +1,6 @@
 ---
 status: draft
-status_description: "Linux, Windows and macOS scope and individually reversible remediation confirmed; independent spec review pending."
+status_description: "Independent spec review clean; awaiting owner's acceptance of the reviewed baseline."
 issue: https://github.com/michielvha/PDS/issues/74
 goal: "Administrators can use PDS to assess, harden and continuously verify their hosts against explicit, versioned security policies while preserving access and workload functionality."
 covers:
@@ -214,6 +214,7 @@ None. The owner selected Linux, Windows and macOS and individually verified, rev
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-19 | R-1 | spec | `7ac69e025503f73a335c346b966f996831a06e10` | unknown | procedural | Four blocking and four should-fix findings; all applied in revision. Model identity not attested. |
 | 2026-12-19 | R-2 | spec | `fc7f065d37e574b749de9f09cad086a998e25410` | unknown | procedural | Two blocking and three should-fix findings; all applied in revision. Model identity not attested. |
+| 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | unknown | procedural | No findings. Model identity not attested. |
 
 ### R-1
 
@@ -309,6 +310,10 @@ SEVERITY: should-fix
 WHERE: Design, Installation, data and upgrades; AC-02; Test Plan; covers
 EVIDENCE: `security-compliance.md:168,191` requires trusted version and artifact pins but does not require the dependency updater to discover those pins. The pinned `conventions/delivery.md` requires an updater-readable manifest and confirmation that the updater proposes new versions. The existing repository configuration is `renovate.json5`, outside the current covers list.
 PROPOSAL: Include dependency update discovery and verification in the design and test plan, along with any updater configuration affected by the new manifest.
+
+### R-3
+
+NO FINDINGS
 
 ## Sources
 
