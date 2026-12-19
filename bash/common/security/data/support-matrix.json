@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "targets": [
+    {
+      "family": "linux",
+      "distribution": "debian",
+      "release": [
+        "12",
+        "13"
+      ],
+      "architecture": [
+        "amd64"
+      ],
+      "roles": [
+        "workstation",
+        "server"
+      ],
+      "providers": [
+        {
+          "id": "openscap",
+          "content": "ComplianceAsCode Debian",
+          "profile": "cis-level1-by-role"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "linux",
+      "distribution": "ubuntu",
+      "release": [
+        "22.04"
+      ],
+      "architecture": [
+        "amd64"
+      ],
+      "roles": [
+        "workstation",
+        "server"
+      ],
+      "providers": [
+        {
+          "id": "openscap",
+          "content": "ComplianceAsCode Ubuntu",
+          "profile": "cis-level1-by-role"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "linux",
+      "distribution": "ubuntu",
+      "release": [
+        "24.04"
+      ],
+      "architecture": [
+        "amd64"
+      ],
+      "roles": [
+        "workstation",
+        "server",
+        "container",
+        "kubernetes"
+      ],
+      "providers": [
+        {
+          "id": "openscap",
+          "content": "ComplianceAsCode Ubuntu",
+          "profile": "cis-level1-by-role"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "linux",
+      "distribution": "fedora",
+      "release": [
+        "43"
+      ],
+      "architecture": [
+        "amd64"
+      ],
+      "roles": [
+        "workstation",
+        "server",
+        "container",
+        "virtualization",
+        "vpn"
+      ],
+      "providers": [
+        {
+          "id": "openscap",
+          "content": "ComplianceAsCode Fedora",
+          "profile": "cusp-or-identified-draft-by-role"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "linux",
+      "distribution": "arch",
+      "release": [
+        "rolling"
+      ],
+      "architecture": [
+        "amd64"
+      ],
+      "roles": [
+        "workstation",
+        "server"
+      ],
+      "providers": [
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "linux",
+      "distribution": "rocky",
+      "release": [
+        "9"
+      ],
+      "architecture": [
+        "amd64"
+      ],
+      "roles": [
+        "server"
+      ],
+      "providers": [
+        {
+          "id": "openscap",
+          "content": "ComplianceAsCode Rocky",
+          "profile": "cis-level1-server-if-qualified"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "linux",
+      "distribution": "ol",
+      "release": [
+        "9"
+      ],
+      "architecture": [
+        "amd64",
+        "arm64"
+      ],
+      "roles": [
+        "server"
+      ],
+      "providers": [
+        {
+          "id": "openscap",
+          "content": "ComplianceAsCode Oracle Linux",
+          "profile": "distribution-matched-if-qualified"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "windows",
+      "release": [
+        "25H2"
+      ],
+      "edition": [
+        "Pro"
+      ],
+      "architecture": [
+        "x64"
+      ],
+      "roles": [
+        "workstation"
+      ],
+      "providers": [
+        {
+          "id": "microsoft-sct",
+          "profile": "windows-11-25h2"
+        },
+        {
+          "id": "hardeningkitty",
+          "profile": "machine-and-user"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "windows",
+      "release": [
+        "2022",
+        "2025"
+      ],
+      "edition": [
+        "Standard Desktop Experience"
+      ],
+      "architecture": [
+        "x64"
+      ],
+      "roles": [
+        "server"
+      ],
+      "providers": [
+        {
+          "id": "microsoft-sct",
+          "profile": "edition-release-matched"
+        },
+        {
+          "id": "hardeningkitty",
+          "profile": "machine"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "macos",
+      "release": [
+        "26"
+      ],
+      "architecture": [
+        "arm64",
+        "x64"
+      ],
+      "roles": [
+        "workstation"
+      ],
+      "providers": [
+        {
+          "id": "mscp",
+          "content": "tahoe_rev3",
+          "profile": "cis-level1"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    },
+    {
+      "family": "macos",
+      "release": [
+        "27"
+      ],
+      "architecture": [
+        "arm64"
+      ],
+      "roles": [
+        "workstation"
+      ],
+      "providers": [
+        {
+          "id": "mscp",
+          "content": "release_27.1",
+          "profile": "cis-level1"
+        },
+        {
+          "id": "lynis",
+          "profile": "system"
+        },
+        {
+          "id": "pds",
+          "profile": "native"
+        }
+      ]
+    }
+  ]
+}
