@@ -1,6 +1,74 @@
 BeforeAll {
     $script:SecurityRoot = Join-Path -Path $PSScriptRoot -ChildPath '../module/Private/Security'
     . (Join-Path $script:SecurityRoot 'Profiles.ps1')
+    . (Join-Path $script:SecurityRoot 'Artifacts.ps1')
+}
+
+Describe 'PDS security artifact boundaries' {
+    It 'refuses unsafe names and preserves names confined to the run directory' {
+        { Assert-PdsSecurityArtifactName -Name '../outside' } | Should -Throw
+        { Assert-PdsSecurityArtifactName -Name 'C:\outside' } | Should -Throw
+        { Assert-PdsSecurityArtifactName -Name 'report.json:stream' } | Should -Throw
+        { Assert-PdsSecurityArtifactName -Name 'NUL.txt' } | Should -Throw
+        { Assert-PdsSecurityArtifactName -Name 'report.json' } | Should -Not -Throw
+    }
+
+    It 'can compile the Windows path identity primitives without calling native APIs' {
+        Initialize-PdsSecurityNativePath
+        ('Pds.Security.NativePath' -as [type]) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'creates new private run files and refuses to replace an unrelated artifact' -Skip:(-not $IsWindows) {
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $run = New-PdsSecurityRunDirectory -Directory $directory -Name 'run-1'
+            try {
+                $original = [Text.Encoding]::UTF8.GetBytes('original')
+                Write-PdsSecurityArtifact -Directory $run -Name 'report.json' -Content $original
+                [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $run -Name 'report.json')) | Should -Be 'original'
+                { Write-PdsSecurityArtifact -Directory $run -Name 'report.json' -Content ([byte[]](9)) } | Should -Throw
+                [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $run -Name 'report.json')) | Should -Be 'original'
+                $changed = [Text.Encoding]::UTF8.GetBytes('verified')
+                Set-PdsSecurityJournal -Directory $run -Name 'report.json' -Expected $original -Content $changed -Confirm:$false
+                { Set-PdsSecurityJournal -Directory $run -Name 'report.json' -Expected $original -Content ([byte[]](9)) -Confirm:$false } | Should -Throw
+                [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $run -Name 'report.json')) | Should -Be 'verified'
+                { New-PdsSecurityRunDirectory -Directory $directory -Name 'run-1' } | Should -Throw
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $run
+            }
+        }
+        finally {
+            Close-PdsSecurityDirectory -Directory $directory
+        }
+    }
+
+    It 'refuses a linked input and enforces exclusive native lock sharing' -Skip:(-not $IsWindows) {
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            Write-PdsSecurityArtifact -Directory $directory -Name 'sentinel.json' -Content ([byte[]](1, 2))
+            $sentinel = Join-Path $directory.Path 'sentinel.json'
+            $link = Join-Path $directory.Path 'link.json'
+            New-Item -ItemType HardLink -Path $link -Target $sentinel -ErrorAction Stop | Out-Null
+            { Read-PdsSecurityArtifact -Directory $directory -Name 'link.json' } | Should -Throw
+            { Write-PdsSecurityArtifact -Directory $directory -Name 'link.json' -Content ([byte[]](9)) } | Should -Throw
+            [IO.File]::ReadAllBytes($sentinel) | Should -Be @(1, 2)
+            Write-PdsSecurityArtifact -Directory $directory -Name 'operation.lock' -Content ([byte[]](0))
+            $lockPath = Join-Path $directory.Path 'operation.lock'
+            $handle = [Pds.Security.NativePath]::OpenInput($lockPath, $true)
+            try {
+                { [Pds.Security.NativePath]::OpenInput($lockPath, $true) } | Should -Throw
+            }
+            finally {
+                $handle.Dispose()
+            }
+            $released = [Pds.Security.NativePath]::OpenInput($lockPath, $true)
+            $released.Dispose()
+        }
+        finally {
+            Close-PdsSecurityDirectory -Directory $directory
+        }
+    }
 }
 
 Describe 'PDS security profile and identity contracts' {
