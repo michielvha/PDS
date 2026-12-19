@@ -5,8 +5,8 @@ set -euo pipefail
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || { printf '%s\n' 'This bounded package check needs an amd64 Linux host.' >&2; exit 1; }
 destination=$1
 # renovate: datasource=github-release-attachments depName=goreleaser/nfpm
-nfpm_version=v2.49.0
-nfpm_sha256=2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7
+nfpm_version=v2.49.2
+nfpm_sha256=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -- "$destination"
