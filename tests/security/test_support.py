@@ -491,6 +491,24 @@ class ReleasePinTests(unittest.TestCase):
                 unpack.assert_not_called()
         self.assertEqual([], list(self.destination.iterdir()))
 
+    def test_scap_runtime_rejects_mismatched_installed_package_identity(self):
+        import apt_packages
+        import scap_runtime
+        from dataclasses import replace
+        pins = [pin for pin in apt_packages.load_pins() if (pin.distribution, pin.release) == ("ubuntu", "24.04")]
+        identities = [f"install ok installed\t{pin.version}\t{pin.architecture}" for pin in pins]
+        with patch.object(scap_runtime, "native_command", side_effect=identities):
+            self.assertEqual("openscap-scanner", scap_runtime.installed_scanner_pin(pins).name)
+        identities[-1] = "install ok installed\t9.9.9\tamd64"
+        with patch.object(scap_runtime, "native_command", side_effect=identities):
+            with self.assertRaisesRegex(ValueError, "exact pin"):
+                scap_runtime.installed_scanner_pin(pins)
+        unqualified = [replace(pin, executable_sha256="") for pin in pins]
+        with patch.object(scap_runtime, "native_command") as query:
+            with self.assertRaisesRegex(ValueError, "executable checksum"):
+                scap_runtime.installed_scanner_pin(unqualified)
+            query.assert_not_called()
+
     def test_manifest_updater_discovers_every_release_identity(self):
         import re
         manifest = (SECURITY_ROOT / "data/source-lock.json").read_text()

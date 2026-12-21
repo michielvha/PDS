@@ -25,6 +25,16 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertEqual("matrix.system == 'Linux'", packages["if"])
         self.assertIn("apt_packages.py", packages["run"])
         self.assertIn("--offline", packages["run"])
+        runtime = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Qualify installed OpenSCAP and matched content")
+        self.assertIn("PDS_SCAP_PACKAGE_DIRECTORY", runtime["run"])
+        self.assertIn("scap_runtime.py", runtime["run"])
+        self.assertEqual("matrix.system == 'Linux'", runtime["if"])
+        debian = workflow["jobs"]["debian-package-identities"]
+        self.assertEqual({"12", "13"}, {case["release"] for case in debian["strategy"]["matrix"]["include"]})
+        self.assertTrue(all("@sha256:" in case["image"] for case in debian["strategy"]["matrix"]["include"]))
+        userspace = next(step for step in debian["steps"] if step.get("name") == "Verify Debian userspace package identities")
+        self.assertIn("readonly", userspace["run"])
+        self.assertIn("apt_packages.py", userspace["run"])
         windows = workflow["jobs"]["windows-native"]["strategy"]["matrix"]["runner"]
         self.assertEqual({"windows-2022", "windows-2025"}, set(windows))
         native_check = next(step for step in workflow["jobs"]["windows-native"]["steps"] if step.get("uses", "").startswith("vhco-pro/pwsh-ci-action@"))
