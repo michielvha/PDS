@@ -119,6 +119,14 @@ Describe 'PDS security release pins' {
     }
 
     It 'rejects an unqualified asset and binds Windows jq to the checked-in release' -Skip:(-not $IsWindows) {
+        $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            Write-PdsSecurityArtifact -Directory $directory -Name 'source-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+        # GitHub's checkout drive can have an owner outside the application's trust boundary.
+        Mock Get-PdsSecurityDataDirectory { $TestDrive }
         $pin = Get-PdsSecurityReleasePin -Id 'jq-windows-x64'
         $pin.release | Should -Be 'jq-1.8.2'
         $pin.filename | Should -Be 'jq-windows-amd64.exe'
