@@ -209,6 +209,7 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_report_storage.py -v
           python3 -B -m unittest discover -s tests/security -p test_macos_management.py -v
           python3 -B -m unittest discover -s tests/security -p test_macos_time_actions.py -v
+          python3 -B -m unittest discover -s tests/security -p test_host_store.py -v
           python3 -B -m unittest discover -s tests/security -p test_lynis_isolation.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 
@@ -240,7 +241,8 @@ jobs:
           sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
           sudo install -m 0644 bash/common/security/*.py "$native_dir/bash/common/security/"
           sudo install -m 0644 bash/common/security/data/* "$native_dir/bash/common/security/data/"
-          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py tests/security/test_macos_time_actions.py "$native_dir/tests/security/"
+          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py tests/security/test_macos_time_actions.py tests/security/test_host_store.py "$native_dir/tests/security/"
+          sudo env PDS_SECURITY_NATIVE_STORE_USER="$(id -un)" /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_host_store.py -v
           sudo install -m 0600 "$source_dir"/lynis-*.tar.gz "$native_dir/offline/"
           sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/lynis_bundle.py" stage "$native_dir/tools" --offline "$native_dir/offline"
           sudo env PDS_SECURITY_NATIVE_LYNIS_ELEVATED=1 PDS_LYNIS_ELEVATED_FIXTURE="$native_dir" \
