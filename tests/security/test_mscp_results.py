@@ -24,7 +24,7 @@ class MscpResultTests(unittest.TestCase):
     def test_tahoe_native_results_distinguish_architecture_and_exemptions(self):
         plist = plistlib.dumps({"lastComplianceCheck": "2026-12-19", "one": {"finding": False}, "two": {"finding": True}, "three": {"finding": False}})
         date = "Sun Dec 21 23:00:00 UTC 2026 "
-        log = (date + "one passed (Result: 1, Expected: 1)\n" + date + "two failed (Result: 0, Expected: 1) - Exemption Allowed (Reason: private reason)\n"
+        log = (date + "one passed (Result: first line\nsecond line, Expected: multiline)\n" + date + "two failed (Result: 0, Expected: 1) - Exemption Allowed (Reason: private reason)\n"
                + date + "three does not apply to this architecture\n").encode()
         report = self.results.parse("mscp-26", ["one", "two", "three", "four"], ["one", "two", "three"], plist, log, 0)
         self.assertEqual(["pass", "fail", "not_applicable", "not_checked"], [rule["assessment"] for rule in report["rules"]])

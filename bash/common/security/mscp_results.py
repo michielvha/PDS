@@ -9,19 +9,25 @@ from collections import defaultdict
 
 
 MAX_NATIVE_BYTES = 64 * 1024 * 1024
-TAHOE_RECORD = re.compile(
+TAHOE_PREFIX = re.compile(
     r"^[A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} [A-Za-z0-9+:-]+ \d{4} "
-    r"([A-Za-z0-9_.-]+) (?:((?:passed|failed)) \(Result: (.*?), Expected: .*\)|"
-    r"(does not apply to this architecture))(?P<remainder>.*)$"
+    r"([A-Za-z0-9_.-]+) (passed|failed|does not apply to this architecture)(?= |$)", re.MULTILINE
 )
+TAHOE_VALUE = re.compile(r"^ \(Result: (.*?), Expected: ", re.DOTALL)
 
 
 def tahoe_records(raw):
-    for line in raw.decode("utf-8", errors="strict").splitlines():
-        match = TAHOE_RECORD.fullmatch(line)
-        if match:
-            rule, status, result, not_applicable, _ = match.groups()
-            yield rule, "N/A" if not_applicable else status, bool(result and result.strip()), "Exemption Allowed" in line
+    text = raw.decode("utf-8", errors="strict")
+    matches = list(TAHOE_PREFIX.finditer(text))
+    for index, match in enumerate(matches):
+        rule, status = match.groups()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        body = text[match.end():end]
+        if status == "does not apply to this architecture":
+            yield rule, "N/A", False, False
+        else:
+            value = TAHOE_VALUE.match(body)
+            yield rule, status, bool(value and value[1].strip()), " - Exemption Allowed (Reason:" in body
 
 
 def golden_gate_records(raw):
