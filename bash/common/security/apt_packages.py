@@ -21,7 +21,7 @@ SOURCES = {
     ("ubuntu", "22.04"): ("https://archive.ubuntu.com/ubuntu", "jammy-updates", "universe", "ubuntu-archive-keyring.gpg"),
     ("ubuntu", "24.04"): ("https://archive.ubuntu.com/ubuntu", "noble", "universe", "ubuntu-archive-keyring.gpg"),
     ("debian", "12"): ("https://deb.debian.org/debian", "bookworm", "main", "debian-archive-keyring.gpg"),
-    ("debian", "13"): ("https://deb.debian.org/debian", "trixie", "main", "debian-archive-keyring.gpg"),
+    ("debian", "13"): ("https://deb.debian.org/debian", "trixie", "main", "debian-archive-keyring.pgp"),
 }
 PACKAGE_NAMES = {"libopenscap8", "libopenscap25", "libopenscap25t64", "libopenscap33", "openscap-common", "openscap-scanner"}
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -163,8 +163,10 @@ def stage_keyring(directory, pin):
         raise ValueError("Archive keyring package differs from the independently pinned SHA-256")
     directory.write_new(filename, content)
     package_tar = native_command(["/usr/bin/dpkg-deb", "--fsys-tarfile", str(directory.path / filename)], binary=True)
-    directory.write_new(keyring, keyring_bytes(package_tar, keyring))
-    return directory.path / keyring
+    # Debian 13 publishes the packet file under .pgp with .gpg as a link.
+    # APT can use the same verified packet bytes as a private regular .gpg file.
+    directory.write_new("archive-keyring.gpg", keyring_bytes(package_tar, keyring))
+    return directory.path / "archive-keyring.gpg"
 
 
 def apt_environment(directory, pin):

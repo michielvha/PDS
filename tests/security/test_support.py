@@ -483,6 +483,18 @@ class ReleasePinTests(unittest.TestCase):
         self.assertEqual(self.content, apt_packages.keyring_bytes(package.getvalue(), archive_name))
         with self.assertRaisesRegex(ValueError, "regular archive keyring"):
             apt_packages.keyring_bytes(package.getvalue(), "different.gpg")
+        trixie_name = apt_packages.SOURCES[("debian", "13")][3]
+        trixie_package = io.BytesIO()
+        with tarfile.open(fileobj=trixie_package, mode="w") as archive:
+            key = tarfile.TarInfo(f"./usr/share/keyrings/{trixie_name}")
+            key.size = len(self.content)
+            archive.addfile(key, io.BytesIO(self.content))
+            alias = tarfile.TarInfo("./usr/share/keyrings/debian-archive-keyring.gpg")
+            alias.type, alias.linkname = tarfile.SYMTYPE, trixie_name
+            archive.addfile(alias)
+        self.assertEqual(self.content, apt_packages.keyring_bytes(trixie_package.getvalue(), trixie_name))
+        with self.assertRaisesRegex(ValueError, "regular archive keyring"):
+            apt_packages.keyring_bytes(trixie_package.getvalue(), "debian-archive-keyring.gpg")
         with TrustedDirectory(self.destination, private=True) as directory:
             with patch.object(apt_packages, "urlopen") as download, patch.object(apt_packages, "native_command") as unpack:
                 download.return_value.__enter__.return_value.read.return_value = b"substituted package"

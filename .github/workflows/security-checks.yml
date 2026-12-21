@@ -147,9 +147,22 @@ jobs:
               cp -R /source /home/pdsfixture/security
               chown -R pdsfixture:pdsfixture /home/pdsfixture/security
               runuser -u pdsfixture -- bash -euc '\''
-                fixture_dir="$(mktemp -d)"
+                fixture_dir="/home/pdsfixture/scap-packages"
+                mkdir -m 700 "$fixture_dir"
                 /usr/bin/python3 -E -s -B /home/pdsfixture/security/apt_packages.py "$fixture_dir"
+                if [[ "$EXPECTED_RELEASE" == 12 ]]; then
+                  offline_dir="/home/pdsfixture/scap-offline"
+                  mkdir -m 700 "$offline_dir"
+                  /usr/bin/python3 -E -s -B /home/pdsfixture/security/apt_packages.py "$offline_dir" --offline "$fixture_dir"
+                fi
               '\''
+              if [[ "$EXPECTED_RELEASE" == 12 ]]; then
+                apt-get install -y --no-install-recommends /home/pdsfixture/scap-offline/*.deb
+                runuser -u pdsfixture -- bash -euc '\''
+                  fixture_dir="$(mktemp -d)"
+                  /usr/bin/python3 -E -s -B /home/pdsfixture/security/scap_runtime.py "$fixture_dir"
+                '\''
+              fi
             '
 
   windows-native:
