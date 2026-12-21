@@ -4,6 +4,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Artifacts.ps1')
     . (Join-Path $script:SecurityRoot 'Dependencies.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsControls.ps1')
+    . (Join-Path $script:SecurityRoot 'HardeningKitty.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -509,6 +510,88 @@ Describe 'PDS security profile and identity contracts' {
             finally {
                 Close-PdsSecurityDirectory -Directory $untrusted
                 Close-PdsSecurityDirectory -Directory $tools
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+}
+
+Describe 'PDS HardeningKitty audit evidence' {
+    It 'preserves native verdicts while refusing inferred default, missing and duplicate observations' {
+        $inventory = @(
+            [pscustomobject]@{ id = 'machine:1@first'; native_id = '1'; name = 'First setting' }
+            [pscustomobject]@{ id = 'machine:1@second'; native_id = '1'; name = 'Second setting' }
+            [pscustomobject]@{ id = 'machine:2'; native_id = '2'; name = 'Missing setting' }
+            [pscustomobject]@{ id = 'machine:3'; native_id = '3'; name = 'Repeated setting' }
+        )
+        $rows = @(
+            [pscustomobject][ordered]@{ ID = '1'; Category = 'A'; Name = 'First setting'; Severity = 'Passed'; Result = '1'; Recommended = '1'; TestResult = 'Passed'; SeverityFinding = 'Low'; DefaultValue = $false; Filter = '' }
+            [pscustomobject][ordered]@{ ID = '1'; Category = 'A'; Name = 'Second setting'; Severity = 'Passed'; Result = '1'; Recommended = '1'; TestResult = 'Passed'; SeverityFinding = 'Low'; DefaultValue = $true; Filter = '' }
+            [pscustomobject][ordered]@{ ID = '3'; Category = 'A'; Name = 'Repeated setting'; Severity = 'High'; Result = '0'; Recommended = '1'; TestResult = 'Failed'; SeverityFinding = 'High'; DefaultValue = $false; Filter = '' }
+            [pscustomobject][ordered]@{ ID = '3'; Category = 'A'; Name = 'Repeated setting'; Severity = 'High'; Result = '0'; Recommended = '1'; TestResult = 'Failed'; SeverityFinding = 'High'; DefaultValue = $false; Filter = '' }
+        )
+        $content = [Text.Encoding]::UTF8.GetBytes(($rows | ConvertTo-Csv -NoTypeInformation) -join "`n")
+        $result = ConvertFrom-PdsSecurityHardeningKittyReport -Inventory $inventory -Content $content -ExitCode 0 -Elevated $true -ListVerified $true
+        $result.checks.Count | Should -Be 4
+        ($result.checks.assessment -join ',') | Should -Be 'pass,not_checked,not_checked,error'
+        $result.checks[1].native_result | Should -Be 'Passed'
+        $result.checks[1].native_default | Should -BeTrue
+        $result.coverage | Should -Be 'partial'
+        $result.outcome | Should -Be 'incomplete'
+        $result.errors | Should -Contain 'duplicate_native_result'
+        $result.errors | Should -Contain 'missing_source_rule'
+        $unverified = ConvertFrom-PdsSecurityHardeningKittyReport -Inventory $inventory -Content $content -ExitCode 0 -Elevated $true -ListVerified $false
+        @($unverified.checks | Where-Object assessment -EQ 'pass').Count | Should -Be 0
+        $unverified.errors | Should -Contain 'native_list_signature_unverified'
+    }
+
+    It 'runs the verified signed machine list in audit mode and preserves the exact native rule inventory' -Skip:(-not $IsWindows) {
+        $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
+        $matrix = Get-Content -LiteralPath (Join-Path (Get-PdsSecurityDataDirectory) 'support-matrix.json') -Raw | ConvertFrom-Json
+        $operatingSystem = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        $release = switch ($operatingSystem.BuildNumber) {
+            '20348' { '2022' }
+            '26100' { '2025' }
+            default { throw 'Unexpected disposable Windows Server build.' }
+        }
+        $target = $matrix.targets | Where-Object { $_.family -eq 'windows' -and $_.release -contains $release }
+        $provider = $target.providers | Where-Object id -EQ 'hardeningkitty'
+        $list = $provider.content_by_release.$release.lists | Where-Object scope -EQ 'machine'
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-data'
+            $module = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-module'
+            $lists = New-PdsSecurityRunDirectory -Directory $module -Name 'lists'
+            $outputDirectory = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-output'
+            try {
+                Write-PdsSecurityArtifact -Directory $data -Name 'source-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+                $script:SecurityAuditFixtureData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecurityAuditFixtureData }
+                Save-PdsSecurityReleaseAsset -Id hardeningkitty -SourcePath 'HardeningKitty.psm1' -Destination $module -Confirm:$false | Out-Null
+                foreach ($path in @('lists/hardeningkitty_lists_manifest.psd1', 'lists/hardeningkitty_lists_manifest.psd1.p7s', $list.path)) {
+                    Save-PdsSecurityReleaseAsset -Id hardeningkitty -SourcePath $path -Destination $lists -Confirm:$false | Out-Null
+                }
+                $before = Get-PdsSecurityWindowsControlEvidence
+                $report = Invoke-PdsSecurityHardeningKittyAudit -Source $module -Lists $lists -List $list -OutputDirectory $outputDirectory
+                $after = Get-PdsSecurityWindowsControlEvidence
+                ($after.native | ConvertTo-Json -Depth 10 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 10 -Compress)
+                $report.native_list_verified | Should -BeTrue
+                $report.source_sha256 | Should -Be $list.sha256
+                $report.checks.Count | Should -Be $list.inventory_count
+                @($report.checks.id | Sort-Object -Unique).Count | Should -Be $list.inventory_count
+                @($report.checks | Where-Object native_result -In @('Passed', 'Failed')).Count | Should -BeGreaterThan 0
+                $report.errors | Should -Not -Contain 'engine_failure'
+                $report.errors | Should -Not -Contain 'unexpected_native_result'
+                $report.errors | Should -Not -Contain 'duplicate_native_result'
+                (Test-Path -LiteralPath (Join-Path $outputDirectory.Path 'normalized.json')) | Should -BeTrue
+                (Test-Path -LiteralPath (Join-Path $outputDirectory.Path 'report.csv')) | Should -BeTrue
+                Get-Module HardeningKitty | Should -BeNullOrEmpty
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $outputDirectory
+                Close-PdsSecurityDirectory -Directory $lists
+                Close-PdsSecurityDirectory -Directory $module
                 Close-PdsSecurityDirectory -Directory $data
             }
         }

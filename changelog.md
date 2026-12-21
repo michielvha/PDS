@@ -20,7 +20,7 @@
 - Expose exact release-specific benchmark inventories and verify pinned Git files and SCAP data stream members before staging them.
 - Discover candidate profiles without external tools and verify the explicitly provisioned JSON executable before resolving trusted policy inputs.
 - Provision and verify the entire pinned Lynis release in private storage from an explicit online or offline source.
-- Bind the pinned HardeningKitty module to its code-signing certificate and verify Authenticode before using that source.
+- Bind the pinned HardeningKitty module and signed list manifest to their code-signing identities, and retain exact native machine-scope audit results and incomplete observations in private evidence.
 - Reject policy provider references whose version, digest or native role profile differs from the trusted source manifest.
 - Acquire exact OpenSCAP APT packages using isolated authenticated repository metadata, independently pinned distribution public keyrings, and verified package and executable identities.
 - Check an installed OpenSCAP executable and native package identity against the locked checksum and version before validating release-matched data streams and profiles.

@@ -83,6 +83,16 @@
           "sha256": "113588f4cbc8ee7cac9ae1725d9934a95ef084a16e4008fec776bb9a0113575b"
         },
         {
+          "path": "lists/hardeningkitty_lists_manifest.psd1",
+          "blob": "3ff76ddf508e158f54f191b20ac50b4200bd347e",
+          "sha256": "2762b4e3876d2f583131d970e9c4a28ac8cd09f9b8a5501cedc3d814ca3fa44d"
+        },
+        {
+          "path": "lists/hardeningkitty_lists_manifest.psd1.p7s",
+          "blob": "88ed9db56749acda2e9b4b2f8756b70e99486f4b",
+          "sha256": "7109619075ae6709413bbc66ca8c00903b8f9b2e1e8c171a6daf759a4b0d3c4f"
+        },
+        {
           "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_machine.csv",
           "blob": "c2125e45a5d99806971e97309de4150b6656c495",
           "sha256": "baa410992d0dee824ee7c3df399fe6c76403775d7d998c104b2e666eeef15e25"
