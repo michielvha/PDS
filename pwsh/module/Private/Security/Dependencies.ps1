@@ -202,6 +202,77 @@ function Get-PdsSecuritySignedFileIdentity {
     finally { $handle.Dispose() }
 }
 
+function ConvertFrom-PdsSecurityHardeningKittyList {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][byte[]]$Content,
+        [Parameter(Mandatory)][psobject]$Pin,
+        [Parameter(Mandatory)][ValidateSet('machine', 'user')][string]$Scope,
+        [Parameter(Mandatory)][ValidateRange(1, 100000)][int]$ExpectedCount
+    )
+
+    Assert-PdsSecurityReleaseContent -Pin $Pin -Content $Content
+    $text = [Text.UTF8Encoding]::new($false, $true).GetString($Content).TrimStart([char]0xFEFF)
+    $columns = 'ID,Category,Name,Method,MethodArgument,RegistryPath,RegistryItem,RegistryPathIntune,RegistryPathDCP,RegistryItemIntune,ClassName,Namespace,Property,DefaultValue,DefaultValueIntune,RecommendedValue,RecommendedValueIntune,Operator,OperatorIntune,Severity,Filter'
+    if (($text -split '\r?\n', 2)[0] -cne $columns -or $text.Contains([char]0)) {
+        throw 'Unexpected HardeningKitty source list format.'
+    }
+    $rows = @(ConvertFrom-Csv -InputObject $text -ErrorAction Stop)
+    if ($rows.Count -ne $ExpectedCount) { throw 'HardeningKitty list differs from the pinned inventory count.' }
+    $counts = @{}
+    foreach ($row in $rows) {
+        if ($row.ID -cnotmatch '^[0-9]{1,20}$' -or -not $row.Name -or -not $row.Method) {
+            throw 'Invalid HardeningKitty source rule identity.'
+        }
+        $counts[$row.ID]++
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $ordinal = 0
+        $inventory = foreach ($row in $rows) {
+            $ordinal++
+            $ruleId = "${Scope}:$($row.ID)"
+            if ($counts[$row.ID] -gt 1) {
+                # Duplicate native IDs can describe different settings. Bind them
+                # to the setting identity, excluding the expected value and severity.
+                $setting = @($row.Name, $row.Method, $row.MethodArgument, $row.RegistryPath, $row.RegistryItem,
+                    $row.RegistryPathIntune, $row.RegistryPathDCP, $row.RegistryItemIntune, $row.ClassName,
+                    $row.Namespace, $row.Property, $row.Filter) -join "`0"
+                $digest = ([BitConverter]::ToString($algorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($setting)))).Replace('-', '').ToLowerInvariant()
+                $ruleId += "@$digest"
+            }
+            if (-not $seen.Add($ruleId)) { throw 'Ambiguous duplicate HardeningKitty source setting.' }
+            [pscustomobject]@{
+                id         = $ruleId
+                native_id  = $row.ID
+                scope      = $Scope
+                name       = $row.Name
+                method     = $row.Method
+                source_row = $ordinal
+            }
+        }
+        $inventory
+    }
+    finally { $algorithm.Dispose() }
+}
+
+function Get-PdsSecurityHardeningKittyInventory {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][psobject]$List,
+        [Parameter(Mandatory)][psobject]$Directory
+    )
+
+    $pin = Get-PdsSecurityRepositoryFilePin -Id 'hardeningkitty' -SourcePath $List.path
+    if ($pin.sha256 -cne $List.sha256 -or $List.scope -cnotin @('machine', 'user') -or
+        $pin.filename -cnotmatch "^finding_list_.*_$($List.scope)\.csv$") {
+        throw 'HardeningKitty list differs from the pinned source identity.'
+    }
+    $content = Read-PdsSecurityArtifact -Directory $Directory -Name $pin.filename -MaxBytes 16MB
+    ConvertFrom-PdsSecurityHardeningKittyList -Content $content -Pin $pin -Scope $List.scope -ExpectedCount $List.inventory_count
+}
+
 function Invoke-PdsSecurityPinnedJq {
     [CmdletBinding()]
     param (

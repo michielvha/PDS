@@ -171,6 +171,73 @@ Describe 'PDS security release pins' {
         finally { Close-PdsSecurityDirectory -Directory $directory }
     }
 
+    It 'preserves scope and distinct settings when HardeningKitty repeats a native rule ID' {
+        $header = 'ID,Category,Name,Method,MethodArgument,RegistryPath,RegistryItem,RegistryPathIntune,RegistryPathDCP,RegistryItemIntune,ClassName,Namespace,Property,DefaultValue,DefaultValueIntune,RecommendedValue,RecommendedValueIntune,Operator,OperatorIntune,Severity,Filter'
+        $first = '100,Test,First,Registry,,HKLM:\Test,First,,,,,,,,,1,,=,,Low,'
+        $second = '100,Test,Second,Registry,,HKLM:\Test,Second,,,,,,,,,1,,=,,Low,'
+        $text = "$header`n$first`n$second`n"
+        $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try {
+            $pin = [pscustomobject]@{ id = 'fixture'; sha256 = ([BitConverter]::ToString($algorithm.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
+            $machine = @(ConvertFrom-PdsSecurityHardeningKittyList -Content $bytes -Pin $pin -Scope machine -ExpectedCount 2)
+            $user = @(ConvertFrom-PdsSecurityHardeningKittyList -Content $bytes -Pin $pin -Scope user -ExpectedCount 2)
+            $machine.Count | Should -Be 2
+            $machine[0].id | Should -Match '^machine:100@[a-f0-9]{64}$'
+            $machine[0].id | Should -Not -Be $machine[1].id
+            $machine[1].native_id | Should -Be '100'
+            $machine[1].source_row | Should -Be 2
+            $user[0].id | Should -Be ($machine[0].id -replace '^machine:', 'user:')
+            { ConvertFrom-PdsSecurityHardeningKittyList -Content $bytes -Pin $pin -Scope machine -ExpectedCount 1 } | Should -Throw
+            { ConvertFrom-PdsSecurityHardeningKittyList -Content ([byte[]](9)) -Pin $pin -Scope machine -ExpectedCount 2 } | Should -Throw
+            $ambiguous = [Text.Encoding]::UTF8.GetBytes("$header`n$first`n$first`n")
+            $pin.sha256 = ([BitConverter]::ToString($algorithm.ComputeHash($ambiguous))).Replace('-', '').ToLowerInvariant()
+            { ConvertFrom-PdsSecurityHardeningKittyList -Content $ambiguous -Pin $pin -Scope machine -ExpectedCount 2 } | Should -Throw
+        }
+        finally { $algorithm.Dispose() }
+    }
+
+    It 'verifies and enumerates every pinned HardeningKitty list online and offline' -Skip:(-not $IsWindows) {
+        $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
+        $matrix = Get-Content -LiteralPath (Join-Path (Get-PdsSecurityDataDirectory) 'support-matrix.json') -Raw | ConvertFrom-Json
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'inventory-data'
+            $online = New-PdsSecurityRunDirectory -Directory $directory -Name 'inventory-online'
+            $offline = New-PdsSecurityRunDirectory -Directory $directory -Name 'inventory-offline'
+            try {
+                Write-PdsSecurityArtifact -Directory $data -Name 'source-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+                $script:SecurityInventoryFixtureData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecurityInventoryFixtureData }
+                $allRules = @(
+                    foreach ($entry in ($matrix.targets | Where-Object family -EQ 'windows')) {
+                        $provider = $entry.providers | Where-Object id -EQ 'hardeningkitty'
+                        foreach ($release in $provider.content_by_release.PSObject.Properties) {
+                            foreach ($list in $release.Value.lists) {
+                                Save-PdsSecurityReleaseAsset -Id hardeningkitty -SourcePath $list.path -Destination $online -Confirm:$false | Out-Null
+                                Save-PdsSecurityReleaseAsset -Id hardeningkitty -SourcePath $list.path -Destination $offline -OfflineDirectory $online.Path -Confirm:$false | Out-Null
+                                $rules = @(Get-PdsSecurityHardeningKittyInventory -List $list -Directory $online)
+                                $offlineRules = @(Get-PdsSecurityHardeningKittyInventory -List $list -Directory $offline)
+                                $rules.Count | Should -Be $list.inventory_count
+                                @($rules.id | Sort-Object -Unique).Count | Should -Be $rules.Count
+                                ($offlineRules.id -join ',') | Should -Be ($rules.id -join ',')
+                                $rules
+                            }
+                        }
+                    }
+                )
+                $allRules.Count | Should -Be 1125
+                @($allRules | Where-Object id -Match '@').Count | Should -Be 10
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $offline
+                Close-PdsSecurityDirectory -Directory $online
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+
     It 'rejects an unqualified asset and binds Windows jq to the checked-in release' -Skip:(-not $IsWindows) {
         $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
         $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
