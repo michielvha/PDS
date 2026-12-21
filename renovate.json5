@@ -18,12 +18,78 @@
       "depNameTemplate": "goreleaser/nfpm",
       "datasourceTemplate": "github-release-attachments",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^bash/common/security/data/source-lock\\.json$/"
+      ],
+      "matchStrings": [
+        "\"source\":\\s*\"github-release\",\\s*\"repository\":\\s*\"(?<depName>[^\"\\n]+)\",\\s*\"release\":\\s*\"(?<currentValue>[^\"\\n]+)\",\\s*\"sha256\":\\s*\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^bash/common/security/data/source-lock\\.json$/"
+      ],
+      "matchStrings": [
+        "\"source\":\\s*\"cisofy-release\",\\s*\"repository\":\\s*\"(?<depName>[^\"\\n]+)\",\\s*\"release\":\\s*\"(?<currentValue>[^\"\\n]+)\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^bash/common/security/data/source-lock\\.json$/"
+      ],
+      "matchStrings": [
+        "\"source\":\\s*\"github-tag\",\\s*\"repository\":\\s*\"(?<depName>[^\"\\n]+)\",\\s*\"release\":\\s*\"(?<currentValue>[^\"\\n]+)\",\\s*\"commit\":\\s*\"(?<currentDigest>[a-f0-9]{40})\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
     {
       "matchPackageNames": ["kubernetes-sigs/krew"],
       "groupName": "Krew release archives"
+    },
+    {
+      "matchPackageNames": [
+        "jqlang/jq"
+      ],
+      "matchDatasources": [
+        "github-release-attachments"
+      ],
+      "versioning": "regex:^jq-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
+      "groupName": "PDS jq security release assets"
+    },
+    {
+      "matchPackageNames": [
+        "scipag/HardeningKitty"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "versioning": "regex:^v\\.(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "matchPackageNames": [
+        "usnistgov/macos_security"
+      ],
+      "matchCurrentValue": "/^tahoe_rev/",
+      "versioning": "regex:^tahoe_rev(?<major>\\d+)$"
+    },
+    {
+      "matchPackageNames": [
+        "usnistgov/macos_security"
+      ],
+      "matchCurrentValue": "/^release_27\\./",
+      "versioning": "regex:^release_(?<major>27)\\.(?<minor>\\d+)$"
     }
   ]
 }

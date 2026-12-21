@@ -125,11 +125,15 @@ class TrustedDirectory:
             os.close(descriptor)
             raise
 
-    def read(self, name):
+    def read(self, name, *, max_bytes=None):
         descriptor = self.open_input(name)
         with os.fdopen(descriptor, "rb") as stream:
             before = os.fstat(stream.fileno())
-            content = stream.read()
+            if max_bytes is not None and before.st_size > max_bytes:
+                raise UnsafePath("Input exceeds the size limit")
+            content = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+            if max_bytes is not None and len(content) > max_bytes:
+                raise UnsafePath("Input exceeds the size limit")
             after = os.fstat(stream.fileno())
             _check_file(after, self.owner_uid)
             current = os.stat(name, dir_fd=self.fd, follow_symlinks=False)

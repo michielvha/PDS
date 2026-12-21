@@ -140,7 +140,11 @@ function New-PdsSecurityRunDirectory {
 function Read-PdsSecurityArtifact {
     [CmdletBinding()]
     [OutputType([byte[]])]
-    param ([Parameter(Mandatory)][psobject]$Directory, [Parameter(Mandatory)][string]$Name)
+    param (
+        [Parameter(Mandatory)][psobject]$Directory,
+        [Parameter(Mandatory)][string]$Name,
+        [ValidateRange(1, [long]::MaxValue)][long]$MaxBytes = [long]::MaxValue
+    )
     Assert-PdsSecurityArtifactName -Name $Name
     Assert-PdsSecurityDirectoryCurrent -Directory $Directory
     $path = Join-Path $Directory.Path $Name
@@ -150,7 +154,13 @@ function Read-PdsSecurityArtifact {
         $stream = [IO.FileStream]::new($handle, [IO.FileAccess]::Read)
         $buffer = [IO.MemoryStream]::new()
         try {
+            if ($stream.Length -gt $MaxBytes) {
+                throw 'Input exceeds the size limit.'
+            }
             $stream.CopyTo($buffer)
+            if ($buffer.Length -gt $MaxBytes) {
+                throw 'Input exceeds the size limit.'
+            }
             Assert-PdsSecurityDirectoryCurrent -Directory $Directory
             Write-Output -NoEnumerate -InputObject ($buffer.ToArray())
         }

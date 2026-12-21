@@ -2,6 +2,7 @@ BeforeAll {
     $script:SecurityRoot = Join-Path -Path $PSScriptRoot -ChildPath '../module/Private/Security'
     . (Join-Path $script:SecurityRoot 'Profiles.ps1')
     . (Join-Path $script:SecurityRoot 'Artifacts.ps1')
+    . (Join-Path $script:SecurityRoot 'Dependencies.ps1')
 }
 
 Describe 'PDS security artifact boundaries' {
@@ -68,6 +69,62 @@ Describe 'PDS security artifact boundaries' {
         finally {
             Close-PdsSecurityDirectory -Directory $directory
         }
+    }
+}
+
+Describe 'PDS security release pins' {
+    It 'checks complete release data against the published SHA-256' {
+        $fixture = [Text.Encoding]::UTF8.GetBytes('verified fixture bytes')
+        $pin = [pscustomobject]@{
+            id     = 'fixture'
+            sha256 = '3ef993776411f75268188669a50e9192517feec13436b90e97802c0f4f5e299a'
+        }
+        { Assert-PdsSecurityReleaseContent -Pin $pin -Content $fixture } | Should -Not -Throw
+        { Assert-PdsSecurityReleaseContent -Pin $pin -Content ([byte[]](9)) } | Should -Throw
+        $pin.sha256 = 'invalid'
+        { Assert-PdsSecurityReleaseContent -Pin $pin -Content $fixture } | Should -Throw
+    }
+
+    It 'stages verified offline release bytes and refuses a substituted artifact' -Skip:(-not $IsWindows) {
+        Mock Get-PdsSecurityReleasePin {
+            [pscustomobject]@{
+                id = 'fixture'; release = 'v1.0.0'; filename = 'fixture.exe'
+                sha256 = '3ef993776411f75268188669a50e9192517feec13436b90e97802c0f4f5e299a'
+            }
+        }
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $offline = New-PdsSecurityRunDirectory -Directory $directory -Name 'offline'
+            $destination = New-PdsSecurityRunDirectory -Directory $directory -Name 'destination'
+            try {
+                $wrong = [Text.Encoding]::UTF8.GetBytes('wrong')
+                $verified = [Text.Encoding]::UTF8.GetBytes('verified fixture bytes')
+                Write-PdsSecurityArtifact -Directory $offline -Name 'fixture.exe' -Content $wrong
+                { Read-PdsSecurityArtifact -Directory $offline -Name 'fixture.exe' -MaxBytes 1 } | Should -Throw
+                { Save-PdsSecurityReleaseAsset -Id fixture -Destination $destination -OfflineDirectory $offline.Path -Confirm:$false } | Should -Throw
+                Test-Path -LiteralPath (Join-Path $destination.Path 'fixture.exe') | Should -BeFalse
+                Set-PdsSecurityJournal -Directory $offline -Name 'fixture.exe' -Expected $wrong -Content $verified -Confirm:$false
+                Save-PdsSecurityReleaseAsset -Id fixture -Destination $destination -OfflineDirectory $offline.Path -WhatIf
+                Test-Path -LiteralPath (Join-Path $destination.Path 'fixture.exe') | Should -BeFalse
+                Save-PdsSecurityReleaseAsset -Id fixture -Destination $destination -OfflineDirectory $offline.Path -Confirm:$false | Should -Be 'fixture.exe'
+                [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $destination -Name 'fixture.exe')) | Should -Be 'verified fixture bytes'
+                { Save-PdsSecurityReleaseAsset -Id fixture -Destination $destination -OfflineDirectory $offline.Path -Confirm:$false } | Should -Throw
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $destination
+                Close-PdsSecurityDirectory -Directory $offline
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+
+    It 'rejects an unqualified asset and binds Windows jq to the checked-in release' -Skip:(-not $IsWindows) {
+        $pin = Get-PdsSecurityReleasePin -Id 'jq-windows-x64'
+        $pin.release | Should -Be 'jq-1.8.2'
+        $pin.filename | Should -Be 'jq-windows-amd64.exe'
+        $pin.sha256 | Should -Be 'a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627'
+        { Get-PdsSecurityReleasePin -Id 'microsoft-sct-25h2' } | Should -Throw
+        { Get-PdsSecurityReleasePin -Id '../replacement' } | Should -Throw
     }
 }
 

@@ -1,16 +1,21 @@
 """Exercise security policy selection against explicit host fixtures."""
 
+import hashlib
+import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARY = ROOT / "bash/common/security/profiles.sh"
 DIGEST = "a" * 64
+SECURITY_ROOT = LIBRARY.parent
 
 
 def ubuntu_host(role="workstation"):
@@ -126,6 +131,93 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(2, self.resolve(ubuntu_policy(), exceptions=[{**exception, "review_by": "2026-12-18"}]).returncode)
         self.assertEqual(2, self.resolve(ubuntu_policy(), exceptions=[{**exception, "rule_id": "unknown.rule"}]).returncode)
         self.assertEqual(2, self.resolve(ubuntu_policy(), exceptions=[exception, exception]).returncode)
+
+
+class ReleasePinTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SECURITY_ROOT))
+        cls.addClassCleanup(sys.path.remove, str(SECURITY_ROOT))
+        import dependencies
+        cls.dependencies = dependencies
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.offline = self.root / "offline"
+        self.offline.mkdir(mode=0o700)
+        self.destination = self.root / "destination"
+        self.destination.mkdir(mode=0o700)
+        self.content = b"verified fixture bytes"
+        self.pin = self.dependencies.ReleaseAsset(
+            id="fixture", repository="example/release", release="v1.2.3",
+            sha256=hashlib.sha256(self.content).hexdigest(),
+            filename="asset-{version}.tar.gz", source="github-release",
+        )
+
+    def test_upstream_pins_are_explicit_and_unqualified_sources_are_separate(self):
+        sources = self.dependencies.load_release_manifest(SECURITY_ROOT / "data")
+        self.assertEqual("jq-1.8.2", sources.assets["jq-linux-amd64"].release)
+        self.assertEqual("scap-security-guide-0.1.83.tar.gz", sources.assets["complianceascode"].asset_name)
+        self.assertEqual("lynis-3.1.7.tar.gz", sources.assets["lynis"].asset_name)
+        self.assertEqual("tahoe_rev3", sources.repositories["mscp-26"]["release"])
+        self.assertEqual("release_27.1", sources.repositories["mscp-27"]["release"])
+        self.assertIn("microsoft-sct-25h2", sources.unqualified)
+        with self.assertRaises(ValueError):
+            sources.require_asset("microsoft-sct-25h2")
+        with self.assertRaises(ValueError):
+            sources.require_asset("../arbitrary-command")
+
+    def test_offline_acquisition_verifies_consumed_bytes_and_refuses_substitution(self):
+        source = self.offline / self.pin.asset_name
+        source.write_bytes(b"not the pinned artifact")
+        with patch.object(self.dependencies, "urlopen", side_effect=AssertionError("offline must not fetch")):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                self.dependencies.stage_release_asset(self.pin, self.destination, offline=self.offline)
+            self.assertEqual([], list(self.destination.iterdir()))
+            source.write_bytes(self.content)
+            with patch.object(self.dependencies, "MAX_ASSET_BYTES", 1):
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    self.dependencies.stage_release_asset(self.pin, self.destination, offline=self.offline)
+            self.assertEqual([], list(self.destination.iterdir()))
+            name = self.dependencies.stage_release_asset(self.pin, self.destination, offline=self.offline)
+            self.assertEqual(self.pin.asset_name, name)
+            self.assertEqual(self.content, (self.destination / name).read_bytes())
+            self.assertEqual(0o600, (self.destination / name).stat().st_mode & 0o777)
+            with self.assertRaises(FileExistsError):
+                self.dependencies.stage_release_asset(self.pin, self.destination, offline=self.offline)
+            source.unlink()
+            source.symlink_to(self.destination / name)
+            with self.assertRaises(OSError):
+                self.dependencies.stage_release_asset(self.pin, self.destination, offline=self.offline)
+
+    def test_online_acquisition_uses_only_https_pinned_release_and_verifies_before_write(self):
+        with patch.object(self.dependencies, "urlopen", return_value=io.BytesIO(b"invalid")) as fetch:
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                self.dependencies.stage_release_asset(self.pin, self.destination)
+            self.assertEqual([], list(self.destination.iterdir()))
+            self.assertEqual(self.pin.url, fetch.call_args.args[0].full_url)
+        with patch.object(self.dependencies, "urlopen", return_value=io.BytesIO(self.content)):
+            self.assertEqual(self.pin.asset_name, self.dependencies.stage_release_asset(self.pin, self.destination))
+        self.assertEqual(self.content, (self.destination / self.pin.asset_name).read_bytes())
+
+    def test_manifest_updater_discovers_every_release_identity(self):
+        import re
+        manifest = (SECURITY_ROOT / "data/source-lock.json").read_text()
+        configuration = json.loads((ROOT / "renovate.json5").read_text())
+        discovered = []
+        for manager in configuration["customManagers"]:
+            if any("source-lock" in pattern for pattern in manager["managerFilePatterns"]):
+                for pattern in manager["matchStrings"]:
+                    regex = re.sub(r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", pattern)
+                    discovered.extend(match.groupdict() for match in re.finditer(regex, manifest))
+        sources = self.dependencies.load_release_manifest(SECURITY_ROOT / "data")
+        expected = {(asset.repository, asset.release) for asset in sources.assets.values()}
+        expected.update((source["repository"], source["release"]) for source in sources.repositories.values())
+        self.assertEqual(expected, {(entry["depName"], entry["currentValue"]) for entry in discovered})
+        discovered_hashes = {entry.get("currentDigest") for entry in discovered}
+        self.assertTrue(all(asset.sha256 in discovered_hashes for asset in sources.assets.values() if asset.source == "github-release"))
 
 
 if __name__ == "__main__":
