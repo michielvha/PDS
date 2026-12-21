@@ -260,7 +260,8 @@ Describe 'PDS security profile and identity contracts' {
     }
 
     It 'uses the independently verified shared policy validator for Windows inputs' -Skip:(-not $IsWindows) {
-        $digest = 'a' * 64
+        $cataloguePath = Join-Path (Get-PdsSecurityDataDirectory) 'controls.json'
+        $digest = (Get-FileHash -LiteralPath $cataloguePath -Algorithm SHA256).Hash.ToLowerInvariant()
         $hostIdentity = [ordered]@{
             id = 'fixture'; family = 'windows'; release = '25H2'; edition = 'Pro'; architecture = 'x64'; role = 'workstation'
         }
@@ -297,6 +298,11 @@ Describe 'PDS security profile and identity contracts' {
                 { Invoke-PdsSecurityPinnedJq -Path (Join-Path $untrusted.Path $name) -Arguments @('--version') -InputJson '' } | Should -Throw
                 $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19'
                 $resolved.policy.id | Should -Be 'fixture-policy'
+                $policy.providers[0].digest = 'b' * 64
+                $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
+                { Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19' } | Should -Throw
+                $policy.providers[0].digest = $digest
+                $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
                 $exceptionsPath = Join-Path $directory.Path 'exceptions.json'
                 $reason = 'approved ' + [char]0x00E9 + 'vidence'
                 $exception = @{

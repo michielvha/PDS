@@ -15,8 +15,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARY = ROOT / "bash/common/security/profiles.sh"
-DIGEST = "a" * 64
 SECURITY_ROOT = LIBRARY.parent
+DIGEST = hashlib.sha256((SECURITY_ROOT / "data/controls.json").read_bytes()).hexdigest()
 
 
 def ubuntu_host(role="workstation"):
@@ -29,7 +29,7 @@ def ubuntu_policy(role="workstation"):
         "id": "fixture-policy",
         "revision": "1",
         "target": {"family": "linux", "distribution": "ubuntu", "release": "24.04", "architecture": "amd64", "role": role},
-        "providers": [{"id": "pds", "profile": "workstation", "version": "1", "digest": DIGEST}],
+        "providers": [{"id": "pds", "profile": role, "version": "1", "digest": DIGEST}],
         "rules": [{"provider": "pds", "id": "linux.aslr", "required": True, "selected": True, "expected": 2}],
     }
 
@@ -128,6 +128,53 @@ class SupportTests(unittest.TestCase):
         policy["providers"][0]["id"] = "unavailable-provider"
         policy["rules"][0]["provider"] = "unavailable-provider"
         self.assertEqual(2, self.resolve(policy).returncode)
+
+    def test_policy_references_match_exact_source_and_role_identity(self):
+        policy = ubuntu_policy()
+        for field, value in (("digest", "b" * 64), ("version", "unqualified"), ("profile", "server")):
+            candidate = {**policy, "providers": [{**policy["providers"][0], field: value}]}
+            self.assertEqual(2, self.resolve(candidate).returncode)
+        content = next(provider for provider in json.loads(self.run_function("pds_security_profiles", self.write_json("host.json", ubuntu_host())).stdout)[0]["providers"] if provider["id"] == "openscap")
+        reference = {"id": "openscap", "profile": content["native_content"]["native_profile"]["id"],
+                     "version": content["source_identity"]["release"], "digest": content["native_content"]["sha256"]}
+        policy["providers"] = [reference]
+        policy["rules"] = [{"provider": "openscap", "id": "xccdf_org.ssgproject.content_rule_sysctl_kernel_randomize_va_space", "required": True, "selected": True, "expected": None}]
+        self.assertEqual(0, self.resolve(policy).returncode)
+        for field, value in (("digest", "b" * 64), ("version", "v9.9.9"), ("profile", "wrong-native-profile")):
+            candidate = {**policy, "providers": [{**reference, field: value}]}
+            self.assertEqual(2, self.resolve(candidate).returncode)
+        data_dir = SECURITY_ROOT / "data"
+        payload = {"matrix": json.loads((data_dir / "support-matrix.json").read_bytes()),
+                   "catalogue": json.loads((data_dir / "controls.json").read_bytes()), "catalogue_digest": DIGEST,
+                   "sources": json.loads((data_dir / "source-lock.json").read_bytes()), "host": ubuntu_host(),
+                   "policy": policy, "exceptions": {"schema_version": 1, "exceptions": []}, "today": "2026-12-19"}
+        source = next(asset for asset in payload["sources"]["assets"] if asset["id"] == "complianceascode")
+        source["release"] = "v9.9.9"
+        payload["policy"]["providers"][0]["version"] = source["release"]
+        result = subprocess.run(["bash", "-c", 'source "$1"; pds_security_jq -e -L "$2" -f "$2/resolve-policy.jq"',
+                                 "pds-security-test", str(LIBRARY), str(data_dir)], input=json.dumps(payload),
+                                capture_output=True, text=True, check=False)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("does not match the trusted target", result.stderr)
+        windows = {"id": "fixture", "family": "windows", "release": "25H2", "edition": "Pro", "architecture": "x64", "role": "workstation"}
+        unavailable = {**policy, "target": {key: value for key, value in windows.items() if key != "id"},
+                       "providers": [{"id": "microsoft-sct", "profile": "windows-11-25h2", "version": "unqualified", "digest": "b" * 64}],
+                       "rules": [{"provider": "microsoft-sct", "id": "fixture-control", "required": True, "selected": True, "expected": None}]}
+        self.assertEqual(2, self.resolve(unavailable, host=windows).returncode)
+        for host, provider_id in ((ubuntu_host(), "lynis"), (windows, "hardeningkitty"),
+                                  ({"id": "fixture", "family": "macos", "release": "27", "architecture": "arm64", "role": "workstation"}, "mscp")):
+            with self.subTest(provider=provider_id):
+                available = json.loads(self.run_function("pds_security_profiles", self.write_json("host.json", host)).stdout)
+                candidate = next(provider for provider in available[0]["providers"] if provider["id"] == provider_id)
+                digest = candidate.get("native_content", {}).get("sha256") or candidate["source_identity"]["sha256"]
+                if provider_id == "hardeningkitty":
+                    aggregate = hashlib.sha256(b"".join(bytes.fromhex(item["sha256"]) for item in candidate["native_content"]["lists"])).hexdigest()
+                    self.assertEqual(aggregate, digest)
+                provider = {"id": provider_id, "profile": candidate["profile"], "version": candidate["source_identity"]["release"], "digest": digest}
+                policy = {**unavailable, "target": {key: value for key, value in host.items() if key != "id"},
+                          "providers": [provider], "rules": [{"provider": provider_id, "id": "fixture-control", "required": True, "selected": True, "expected": None}]}
+                self.assertEqual(0, self.resolve(policy, host=host).returncode)
+                self.assertEqual(2, self.resolve({**policy, "providers": [{**provider, "digest": "b" * 64}]}, host=host).returncode)
 
     def test_profile_discovery_does_not_execute_path_supplied_json_tools(self):
         fake = self.directory / "jq"

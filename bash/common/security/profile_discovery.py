@@ -1,6 +1,7 @@
 """Discover candidate policies without starting any third-party tool."""
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -70,12 +71,15 @@ def read_json(path):
 def policy_input(policy_path, host_path, exceptions_path, today):
     with TrustedDirectory(DATA) as directory:
         matrix = json.loads(directory.read("support-matrix.json"))
-        catalogue = json.loads(directory.read("controls.json"))
+        catalogue_bytes = directory.read("controls.json")
+        catalogue = json.loads(catalogue_bytes)
+        sources = json.loads(directory.read("source-lock.json"))
         # The trusted package directory also contains the two executable jq filters.
         directory.read("support.jq")
         directory.read("resolve-policy.jq")
     return {
-        "matrix": matrix, "catalogue": catalogue, "host": read_json(host_path),
+        "matrix": matrix, "catalogue": catalogue, "catalogue_digest": hashlib.sha256(catalogue_bytes).hexdigest(),
+        "sources": sources, "host": read_json(host_path),
         "policy": read_json(policy_path), "exceptions": read_json(exceptions_path), "today": today,
     }
 

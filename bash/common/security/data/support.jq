@@ -92,7 +92,36 @@ def catalogue_rule($rule; $catalogue; $host):
           else $rule.expected == $controls[0].expected end
     end;
 
-def resolve_policy($matrix; $catalogue; $host; $policy; $exception_document; $today):
+# Source locks and this matrix are read from the trusted installed package.
+# Runtime qualification and rule inventory checks are separate from source selection.
+def source_pin($sources; $id):
+    ([ $sources.assets[], $sources.repositories[] | select(.id == $id) ]) as $matches
+    | if ($matches | length) == 1 and ($sources.unqualified | has($id) | not) then $matches[0] else null end;
+
+def matching_file($source; $path; $sha256):
+    [ $source.files[]? | select(.path == $path and .sha256 == $sha256) ] | length == 1;
+
+def expected_provider($provider; $host; $catalogue; $catalogue_digest; $sources):
+    if $provider.id == "pds" then
+        {id:"pds", profile:$host.role, version:($catalogue.schema_version | tostring), digest:$catalogue_digest}
+    else
+        ($provider.content_by_release[$host.release] // null) as $content
+        | ($content.source_id // $provider.source_id // null) as $source_id
+        | if $source_id == null then null else
+            source_pin($sources; $source_id) as $source
+            | if $source == null then null
+              elif $content == null then
+                {id:$provider.id, profile:$provider.profile, version:$source.release, digest:$source.sha256}
+              elif $content.availability != "candidate" or $content.source_release != $source.release then null
+              elif $provider.id == "mscp" and (matching_file($source; $content.path; $content.sha256) | not) then null
+              elif $provider.id == "hardeningkitty" and (all($content.lists[]; matching_file($source; .path; .sha256)) | not) then null
+              else
+                {id:$provider.id, profile:($content.profile_by_role[$host.role].id // $provider.profile), version:$source.release, digest:$content.sha256}
+              end
+          end
+    end;
+
+def resolve_policy($matrix; $catalogue; $catalogue_digest; $sources; $host; $policy; $exception_document; $today):
     profiles($matrix; $host) as $profiles
     | if ($today | valid_date | not) then error("Invalid assessment date")
       elif ($policy | fields(["schema_version", "id", "revision", "target", "providers", "rules"]; []) | not) then error("Invalid policy structure")
@@ -101,7 +130,9 @@ def resolve_policy($matrix; $catalogue; $host; $policy; $exception_document; $to
       elif ($profiles | any(.role == $host.role) | not) then error("Unsupported role on host")
       elif ($policy.providers | type) != "array" or ($policy.providers | length) == 0 or ($policy.providers | all(.[]; valid_provider) | not) then error("Invalid policy providers")
       elif ($policy.providers | map(.id) | unique | length) != ($policy.providers | length) then error("Duplicate provider")
-      elif ($profiles[] | select(.role == $host.role) | .providers | map(.id)) as $allowed | any($policy.providers[]; .id as $provider | ($allowed | index($provider)) == null) then error("Provider is unavailable for the selected target")
+      elif $catalogue.schema_version != 1 or $sources.schema_version != 1 or ($catalogue_digest | digest | not) then error("Unsupported trusted source manifest")
+      elif ($profiles[] | select(.role == $host.role) | .providers | map(expected_provider(.; $host; $catalogue; $catalogue_digest; $sources))) as $allowed
+        | any($policy.providers[]; . as $provider | ($allowed | index($provider)) == null) then error("Provider source, version, digest or profile does not match the trusted target")
       elif ($policy.rules | type) != "array" or ($policy.rules | length) == 0 or ($policy.rules | all(.[]; valid_rule) | not) then error("Invalid policy rules")
       elif ($policy.rules | map([.provider, .id]) | unique | length) != ($policy.rules | length) then error("Duplicate rule identifier")
       elif ($policy.rules | all(.[]; .provider as $provider | any($policy.providers[]; .id == $provider)) | not) then error("Rule uses unknown provider")

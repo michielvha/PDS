@@ -37,7 +37,8 @@
                   "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
                   "classification": "cis-level1"
                 }
-              }
+              },
+              "source_release": "v0.1.83"
             },
             "13": {
               "source_id": "complianceascode",
@@ -55,7 +56,8 @@
                   "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
                   "classification": "cis-level1"
                 }
-              }
+              },
+              "source_release": "v0.1.83"
             }
           }
         },
@@ -105,7 +107,8 @@
                   "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
                   "classification": "cis-level1"
                 }
-              }
+              },
+              "source_release": "v0.1.83"
             }
           }
         },
@@ -165,7 +168,8 @@
                   "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
                   "classification": "cis-level1"
                 }
-              }
+              },
+              "source_release": "v0.1.83"
             }
           }
         },
@@ -230,7 +234,8 @@
                   "id": "xccdf_org.ssgproject.content_profile_cis_server_l1",
                   "classification": "draft"
                 }
-              }
+              },
+              "source_release": "v0.1.83"
             }
           }
         },
@@ -337,7 +342,8 @@
                   "id": "xccdf_org.ssgproject.content_profile_standard",
                   "classification": "distribution-standard"
                 }
-              }
+              },
+              "source_release": "v0.1.83"
             }
           }
         },
@@ -389,14 +395,18 @@
                 {
                   "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_machine.csv",
                   "scope": "machine",
-                  "inventory_count": 438
+                  "inventory_count": 438,
+                  "sha256": "baa410992d0dee824ee7c3df399fe6c76403775d7d998c104b2e666eeef15e25"
                 },
                 {
                   "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_user.csv",
                   "scope": "user",
-                  "inventory_count": 5
+                  "inventory_count": 5,
+                  "sha256": "d9bf1d53ff063b4690a49d2c3e75d65818cb33158d419022fc5ddd4eca4fc277"
                 }
-              ]
+              ],
+              "source_release": "v.0.9.4",
+              "sha256": "c0dacc3d3318727a83da43f5ab047d8c411d646ccdb888ae8335e12a7b225744"
             }
           }
         },
@@ -449,9 +459,12 @@
                 {
                   "path": "lists/finding_list_msft_security_baseline_windows_server_2022_21h2_member_machine.csv",
                   "scope": "machine",
-                  "inventory_count": 328
+                  "inventory_count": 328,
+                  "sha256": "40a8f4992877fbe045425ceb387ac69bbfa38472286b3b1194cbf93b1fcbb99e"
                 }
-              ]
+              ],
+              "source_release": "v.0.9.4",
+              "sha256": "188a385713dafcfef56a53ca55bff90e59de13c1ad72110dc0d805aea869e72e"
             },
             "2025": {
               "source_id": "hardeningkitty",
@@ -460,9 +473,12 @@
                 {
                   "path": "lists/finding_list_msft_security_baseline_windows_server_2025_2602_member_machine.csv",
                   "scope": "machine",
-                  "inventory_count": 354
+                  "inventory_count": 354,
+                  "sha256": "edc1f6a580735a12d5054ccb1333cdff966b1c2040e3140267e356b5cdc13a94"
                 }
-              ]
+              ],
+              "source_release": "v.0.9.4",
+              "sha256": "c24aa65282d1ae9bf1ca3153515673d0b24578b61dbceda7abb41533f96b1313"
             }
           }
         },
@@ -495,7 +511,8 @@
               "availability": "candidate",
               "path": "baselines/cis_lvl1.yaml",
               "sha256": "950cfea30b45477e55425aba92d40cc9500f70a894eb9e6c15aadf2017614c6d",
-              "inventory_count": 100
+              "inventory_count": 100,
+              "source_release": "tahoe_rev3"
             }
           }
         },
@@ -532,7 +549,8 @@
               "availability": "candidate",
               "path": "src/mscp/data/baselines/macos/cis_lvl1_macos_27.0.yaml",
               "sha256": "7e394e137853a8edf22fc0716aa6ebafe922a7a90c7f9b946325216bb740ef35",
-              "inventory_count": 97
+              "inventory_count": 97,
+              "source_release": "release_27.1"
             }
           }
         },

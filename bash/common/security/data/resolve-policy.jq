@@ -1,3 +1,3 @@
 include "support";
 
-resolve_policy(.matrix; .catalogue; .host; .policy; .exceptions; .today)
+resolve_policy(.matrix; .catalogue; .catalogue_digest; .sources; .host; .policy; .exceptions; .today)

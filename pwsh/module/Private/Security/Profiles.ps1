@@ -205,7 +205,7 @@ function Get-PdsSecurityProfilesInternal {
 }
 
 function Read-PdsSecurityPolicyDocument {
-    param ([Parameter(Mandatory)][string]$Path)
+    param ([Parameter(Mandatory)][string]$Path, [switch]$WithDigest)
 
     if (-not [IO.Path]::IsPathRooted($Path)) { throw 'A trusted, absolute policy input path is required.' }
     $directory = Open-PdsSecurityDirectory -Path ([IO.Path]::GetDirectoryName($Path))
@@ -213,6 +213,14 @@ function Read-PdsSecurityPolicyDocument {
         $content = Read-PdsSecurityArtifact -Directory $directory -Name ([IO.Path]::GetFileName($Path))
         $text = [Text.Encoding]::UTF8.GetString($content).TrimStart([char]0xFEFF)
         $text | ConvertFrom-Json -ErrorAction Stop | Out-Null
+        if ($WithDigest) {
+            $algorithm = [Security.Cryptography.SHA256]::Create()
+            try {
+                $digest = ([BitConverter]::ToString($algorithm.ComputeHash($content))).Replace('-', '').ToLowerInvariant()
+            }
+            finally { $algorithm.Dispose() }
+            return [pscustomobject]@{ Content = $text; Sha256 = $digest }
+        }
         $text
     }
     finally { Close-PdsSecurityDirectory -Directory $directory }
@@ -238,13 +246,16 @@ function Resolve-PdsSecurityPolicyInternal {
             Assert-PdsSecurityTrustedAcl -Path $filter
         }
         if (-not $ExceptionsPath) { $ExceptionsPath = Join-Path $directory.Path 'empty-exceptions.json' }
+        $catalogue = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'controls.json') -WithDigest
         $documents = [ordered]@{
-            matrix     = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'support-matrix.json')
-            catalogue  = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'controls.json')
-            host       = Read-PdsSecurityPolicyDocument -Path $HostPath
-            policy     = Read-PdsSecurityPolicyDocument -Path $PolicyPath
-            exceptions = Read-PdsSecurityPolicyDocument -Path $ExceptionsPath
-            today      = (ConvertTo-Json -InputObject $Date -Compress)
+            matrix           = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'support-matrix.json')
+            catalogue        = $catalogue.Content
+            catalogue_digest = (ConvertTo-Json -InputObject $catalogue.Sha256 -Compress)
+            sources          = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'source-lock.json')
+            host             = Read-PdsSecurityPolicyDocument -Path $HostPath
+            policy           = Read-PdsSecurityPolicyDocument -Path $PolicyPath
+            exceptions       = Read-PdsSecurityPolicyDocument -Path $ExceptionsPath
+            today            = (ConvertTo-Json -InputObject $Date -Compress)
         }
         $members = @($documents.GetEnumerator() | ForEach-Object { '"{0}":{1}' -f $_.Key, $_.Value })
         $payload = '{' + ($members -join ',') + '}'
