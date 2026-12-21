@@ -96,6 +96,8 @@ Describe 'PDS security artifact boundaries' {
             try {
                 $original = [Text.Encoding]::UTF8.GetBytes('original')
                 Write-PdsSecurityArtifact -Directory $run -Name 'report.json' -Content $original
+                Write-PdsSecurityArtifact -Directory $run -Name 'empty.txt' -Content ([byte[]]@())
+                (Read-PdsSecurityArtifact -Directory $run -Name 'empty.txt').Length | Should -Be 0
                 [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $run -Name 'report.json')) | Should -Be 'original'
                 { Write-PdsSecurityArtifact -Directory $run -Name 'report.json' -Content ([byte[]](9)) } | Should -Throw
                 [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $run -Name 'report.json')) | Should -Be 'original'

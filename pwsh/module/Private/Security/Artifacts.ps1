@@ -176,7 +176,7 @@ function Read-PdsSecurityArtifact {
 
 function Write-PdsSecurityArtifact {
     [CmdletBinding()]
-    param ([Parameter(Mandatory)][psobject]$Directory, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][byte[]]$Content)
+    param ([Parameter(Mandatory)][psobject]$Directory, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Content)
     Assert-PdsSecurityArtifactName -Name $Name
     Assert-PdsSecurityDirectoryCurrent -Directory $Directory
     if (-not $Directory.Private) { throw 'Artifact output requires a private run directory.' }
