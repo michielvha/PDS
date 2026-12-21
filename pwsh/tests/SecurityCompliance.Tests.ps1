@@ -263,10 +263,11 @@ Describe 'PDS security profile and identity contracts' {
                 $resolved.policy.id | Should -Be 'fixture-policy'
                 $exceptionsPath = Join-Path $directory.Path 'exceptions.json'
                 $reason = 'approved ' + [char]0x00E9 + 'vidence'
-                @{ schema_version = 1; exceptions = @(@{
-                        provider = 'pds'; rule_id = 'windows.logon-inactivity'; profile = 'fixture-policy'
-                        reason = $reason; owner = 'operator'; review_by = '2027-01-19'
-                    }) } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $exceptionsPath -Encoding utf8
+                $exception = @{
+                    provider = 'pds'; rule_id = 'windows.logon-inactivity'; profile = 'fixture-policy'
+                    reason = $reason; owner = 'operator'; review_by = '2027-01-19'
+                }
+                @{ schema_version = 1; exceptions = @($exception) } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $exceptionsPath -Encoding utf8
                 $withException = Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -ExceptionsPath $exceptionsPath -JqExecutable $jqExecutable -Date '2026-12-19'
                 $withException.exceptions[0].reason | Should -Be $reason
                 $withException.exceptions[0].review_by | Should -Be '2027-01-19'

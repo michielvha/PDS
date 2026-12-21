@@ -38,7 +38,7 @@ class SupportTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.directory = Path(directory.name)
+        self.directory = Path(directory.name).resolve()
 
     def write_json(self, name, value):
         path = self.directory / name
