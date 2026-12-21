@@ -57,7 +57,7 @@ function Get-PdsSecurityRepositoryFilePin {
     if ($pin.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $pin.blob -cnotmatch '^[a-f0-9]{40}$') {
         throw 'Invalid pinned Git file identity.'
     }
-    [pscustomobject]@{
+    $identity = [pscustomobject]@{
         id          = $Id
         source      = 'github-raw'
         repository  = $repository.repository
@@ -68,6 +68,13 @@ function Get-PdsSecurityRepositoryFilePin {
         blob        = $pin.blob
         sha256      = $pin.sha256
     }
+    if ($pin.PSObject.Properties['authenticode_sha256']) {
+        if ($pin.authenticode_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'Invalid pinned Authenticode certificate identity.'
+        }
+        $identity | Add-Member -NotePropertyName authenticode_sha256 -NotePropertyValue $pin.authenticode_sha256
+    }
+    $identity
 }
 
 function Assert-PdsSecurityReleaseContent {
@@ -150,6 +157,49 @@ function Save-PdsSecurityReleaseAsset {
     Assert-PdsSecurityReleaseContent -Pin $pin -Content $content
     Write-PdsSecurityArtifact -Directory $Destination -Name $pin.filename -Content $content
     $pin.filename
+}
+
+function Get-PdsSecuritySignedFileIdentity {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$Id,
+        [Parameter(Mandatory)][string]$SourcePath,
+        [Parameter(Mandatory)][psobject]$Directory
+    )
+
+    $pin = Get-PdsSecurityRepositoryFilePin -Id $Id -SourcePath $SourcePath
+    if (-not $pin.PSObject.Properties['authenticode_sha256']) {
+        throw 'No independently pinned Authenticode certificate identity for this source.'
+    }
+    Assert-PdsSecurityDirectoryCurrent -Directory $Directory
+    if (-not $Directory.Private) { throw 'Signature verification requires a private source directory.' }
+    $path = Join-Path $Directory.Path $pin.filename
+    $handle = [Pds.Security.NativePath]::OpenInput($path, $false)
+    try {
+        $content = Read-PdsSecurityArtifact -Directory $Directory -Name $pin.filename -MaxBytes 512MB
+        Assert-PdsSecurityReleaseContent -Pin $pin -Content $content
+        $signature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+        if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) {
+            throw "Pinned release Authenticode signature validation failed: $($signature.Status)."
+        }
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        try {
+            $certificateDigest = ([BitConverter]::ToString($algorithm.ComputeHash($signature.SignerCertificate.RawData))).Replace('-', '').ToLowerInvariant()
+        }
+        finally { $algorithm.Dispose() }
+        if ($certificateDigest -cne $pin.authenticode_sha256) {
+            throw 'Release signer does not match the pinned Authenticode certificate.'
+        }
+        Assert-PdsSecurityDirectoryCurrent -Directory $Directory
+        [pscustomobject]@{
+            id             = $pin.id
+            release        = $pin.release
+            content_sha256 = $pin.sha256
+            signer_sha256  = $certificateDigest
+            status         = 'Valid'
+        }
+    }
+    finally { $handle.Dispose() }
 }
 
 function Invoke-PdsSecurityPinnedJq {

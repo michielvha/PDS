@@ -135,6 +135,42 @@ Describe 'PDS security release pins' {
         finally { Close-PdsSecurityDirectory -Directory $directory }
     }
 
+    It 'qualifies the signed HardeningKitty source without importing it' -Skip:(-not $IsWindows) {
+        $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'signature-data'
+            $online = New-PdsSecurityRunDirectory -Directory $directory -Name 'signed-online'
+            $offline = New-PdsSecurityRunDirectory -Directory $directory -Name 'signed-offline'
+            $substituted = New-PdsSecurityRunDirectory -Directory $directory -Name 'substituted'
+            try {
+                Write-PdsSecurityArtifact -Directory $data -Name 'source-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+                $script:SecuritySignatureFixtureData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecuritySignatureFixtureData }
+                $pin = Get-PdsSecurityRepositoryFilePin -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psm1'
+                $pin.authenticode_sha256 | Should -Be 'd0f6f502e11340663aeee38d9ca6f5286857b550767574036b5082517b7ad919'
+                $name = Save-PdsSecurityReleaseAsset -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psm1' -Destination $online -Confirm:$false
+                $proof = Get-PdsSecuritySignedFileIdentity -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psm1' -Directory $online
+                $proof.status | Should -Be 'Valid'
+                $proof.signer_sha256 | Should -Be $pin.authenticode_sha256
+                $proof.content_sha256 | Should -Be $pin.sha256
+                Save-PdsSecurityReleaseAsset -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psm1' -Destination $offline -OfflineDirectory $online.Path -Confirm:$false | Should -Be $name
+                (Get-PdsSecuritySignedFileIdentity -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psm1' -Directory $offline).signer_sha256 | Should -Be $pin.authenticode_sha256
+                Write-PdsSecurityArtifact -Directory $substituted -Name $name -Content ([byte[]](9))
+                { Get-PdsSecuritySignedFileIdentity -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psm1' -Directory $substituted } | Should -Throw
+                { Get-PdsSecuritySignedFileIdentity -Id 'hardeningkitty' -SourcePath 'HardeningKitty.psd1' -Directory $online } | Should -Throw
+                Get-Module HardeningKitty | Should -BeNullOrEmpty
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $substituted
+                Close-PdsSecurityDirectory -Directory $offline
+                Close-PdsSecurityDirectory -Directory $online
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+
     It 'rejects an unqualified asset and binds Windows jq to the checked-in release' -Skip:(-not $IsWindows) {
         $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
         $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private

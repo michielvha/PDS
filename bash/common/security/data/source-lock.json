@@ -74,7 +74,8 @@
         {
           "path": "HardeningKitty.psm1",
           "blob": "8863e5ed9964ae84da2fe31a05c58d427fb95d34",
-          "sha256": "01eba5f0f4f11fa21616946bd9ea7eccd56079abb9cafdc7b8e7c60c75f63aee"
+          "sha256": "01eba5f0f4f11fa21616946bd9ea7eccd56079abb9cafdc7b8e7c60c75f63aee",
+          "authenticode_sha256": "d0f6f502e11340663aeee38d9ca6f5286857b550767574036b5082517b7ad919"
         },
         {
           "path": "LICENSE",

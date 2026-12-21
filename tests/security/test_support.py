@@ -261,6 +261,8 @@ class ReleasePinTests(unittest.TestCase):
         self.assertEqual("da0976073caad006c48b2478588c2f7fa572ab46", pin.commit)
         self.assertEqual("c2125e45a5d99806971e97309de4150b6656c495", pin.blob)
         self.assertEqual("baa410992d0dee824ee7c3df399fe6c76403775d7d998c104b2e666eeef15e25", pin.sha256)
+        module = sources.require_repository_file("hardeningkitty", "HardeningKitty.psm1")
+        self.assertEqual("d0f6f502e11340663aeee38d9ca6f5286857b550767574036b5082517b7ad919", module.authenticode_sha256)
         self.assertEqual(f"https://raw.githubusercontent.com/scipag/HardeningKitty/{pin.commit}/{name}", pin.url)
         with self.assertRaises(ValueError):
             sources.require_repository_file("hardeningkitty", "../unverified.ps1")

@@ -36,6 +36,7 @@ class ReleaseAsset:
     commit: str = ""
     source_path: str = ""
     blob: str = ""
+    authenticode_sha256: str = ""
 
     def __post_init__(self):
         if not SAFE_ID.fullmatch(self.id) or not REPOSITORY.fullmatch(self.repository):
@@ -52,7 +53,9 @@ class ReleaseAsset:
                     or not all(SAFE_ID.fullmatch(part) for part in self.source_path.split("/"))
                     or self.filename != self.source_path.split("/")[-1]):
                 raise ValueError("Invalid pinned Git file identity")
-        elif self.commit or self.source_path or self.blob:
+            if self.authenticode_sha256 and not re.fullmatch(r"[a-f0-9]{64}", self.authenticode_sha256):
+                raise ValueError("Invalid pinned Authenticode certificate identity")
+        elif self.commit or self.source_path or self.blob or self.authenticode_sha256:
             raise ValueError("Unexpected Git file identity on a release asset")
         if not SAFE_ID.fullmatch(self.asset_name):
             raise ValueError("Invalid upstream asset filename")
@@ -101,6 +104,7 @@ class ReleaseManifest:
             id=source_id, repository=source["repository"], release=source["release"],
             sha256=record["sha256"], filename=source_path.split("/")[-1], source="github-raw",
             commit=source["commit"], source_path=source_path, blob=record["blob"],
+            authenticode_sha256=record.get("authenticode_sha256", ""),
         )
 
     def require_asset(self, asset_id):
@@ -140,7 +144,7 @@ def load_release_manifest(data_directory=None):
     result = ReleaseManifest(assets, repositories, unqualified)
     for source_id, source in repositories.items():
         for file in source.get("files", []):
-            if set(file) != {"path", "blob", "sha256"}:
+            if set(file) - {"authenticode_sha256"} != {"path", "blob", "sha256"}:
                 raise ValueError("Invalid pinned repository file record")
             result.require_repository_file(source_id, file["path"])
     return result
