@@ -32,6 +32,20 @@ def check_rule_ids(script):
     return ids
 
 
+def tahoe_generator_driver(original):
+    """Prevent the release generator's implicit documentation gem installation."""
+    text = original.decode("utf-8")
+    start = '\n    asciidoctor_path = is_asciidoctor_installed()\n'
+    end = '\n    # finally revert back to the prior directory\n'
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise ValueError("The Tahoe generator documentation boundary changed")
+    before, remainder = text.split(start, 1)
+    docs, after = remainder.split(end, 1)
+    if '"/usr/bin/bundle"' not in docs or 'generate_script(' not in before or 'default_audit_plist(' not in before:
+        raise ValueError("The Tahoe generator documentation stage is ambiguous")
+    return (before + "\n    # PDS qualifies native script generation without optional documentation builds.\n" + end + after).encode()
+
+
 def isolate_script(raw, source_id, baseline, directory, username, uid):
     """Change only the verified native audit destinations and invocation boundary."""
     script = raw.decode("utf-8")
@@ -86,19 +100,33 @@ def generate(source_directory, source_id, interpreter, destination, username, in
         raise ValueError("The mSCP target principal is ambiguous or inaccessible")
     with TrustedDirectory(destination, private=True) as parent:
         with parent.create_run("generated") as run, stage_verified_tree(bundle, run.path, "source", max_file_bytes=MAX_TREE_BYTES) as tree:
+            generator_file = ("scripts", "generate_guidance.py")
+            generator_input = bundle["files"][generator_file][0]
+            driver = generator_input
             if source_id == "mscp-26":
-                arguments = ["scripts/generate_guidance.py", "-s", str(baseline_path)]
+                driver = tahoe_generator_driver(generator_input)
+                with TrustedDirectory(tree.path / "scripts", private=True) as scripts:
+                    scripts.write_new(".pds-generate_guidance.py", driver)
+                arguments = [str(tree.path / "scripts/.pds-generate_guidance.py"), "-s", str(tree.path / baseline_path)]
+                work_directory = tree.path
+                build_directory = tree.path / "build" / baseline
+                generated_paths = (("scripts", ".pds-generate_guidance.py"), ("build", baseline))
             else:
-                arguments = ["mscp.py", "guidance", str(baseline_path), "-s", "--no-docs"]
+                # This upstream entry point resolves bundled input via __file__,
+                # while custom and build paths remain relative to its working directory.
+                arguments = [str(tree.path / "scripts/generate_guidance.py"), str(tree.path / baseline_path), "-s", "--no-docs"]
+                work_directory = run.path
+                build_directory = run.path / "build" / baseline
+                generated_paths = ()
             environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "HOME": str(run.path), "TMPDIR": str(run.path)}
-            result = subprocess.run([interpreter, "-I", "-B", *arguments], cwd=tree.path, env=environment,
+            result = subprocess.run([interpreter, "-I", "-B", *arguments], cwd=work_directory, env=environment,
                                     capture_output=True, timeout=360, check=False, umask=0o077)
             run.write_new("generator.stdout", result.stdout)
             run.write_new("generator.stderr", result.stderr)
             if result.returncode:
                 raise ValueError(f"Pinned mSCP generator failed (exit {result.returncode}): {result.stderr.decode(errors='replace').strip()[-500:]}")
-            verify_source_tree(bundle, tree.path, max_file_bytes=MAX_TREE_BYTES, generated_paths=(("build", baseline),))
-            with TrustedDirectory(tree.path / "build" / baseline, private=True) as build, run.create_run("audit") as audit:
+            verify_source_tree(bundle, tree.path, max_file_bytes=MAX_TREE_BYTES, generated_paths=generated_paths)
+            with TrustedDirectory(build_directory, private=True) as build, run.create_run("audit") as audit:
                 original = build.read(f"{baseline}_compliance.sh", max_bytes=MAX_TREE_BYTES)
                 generated_ids = check_rule_ids(original.decode("utf-8"))
                 if set(generated_ids) - set(inventory["rules"]):
@@ -111,6 +139,7 @@ def generate(source_directory, source_id, interpreter, destination, username, in
                 if syntax.returncode:
                     raise ValueError("Generated PDS check-only script failed native Zsh syntax validation")
                 result = {"source_id": source_id, "baseline_sha256": baseline_pin["sha256"],
+                          "generator_input_sha256": hashlib.sha256(generator_input).hexdigest(), "generator_driver_sha256": hashlib.sha256(driver).hexdigest(),
                           "upstream_sha256": hashlib.sha256(original).hexdigest(), "isolated_sha256": hashlib.sha256(isolated).hexdigest(),
                           "baseline_rule_count": len(inventory["rules"]), "generated_check_count": len(generated_ids),
                           "audit_plist": str(audit.path / f"org.{baseline}.audit.plist"), "audit_log": str(audit.path / f"{baseline}_baseline.log")}

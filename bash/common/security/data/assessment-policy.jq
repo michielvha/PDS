@@ -1,32 +1,13 @@
 # Reconcile independently assessed source inventories with an already resolved
 # policy. The native provider outcome and the observed rule result stay intact.
 include "support";
-
-def assessment_value:
-    . as $value | ["pass", "fail", "not_applicable", "not_checked", "error", "manual"] | index($value) != null;
-
-def capability:
-    . as $value | ["automated", "manual", "externally_managed", "not_applicable"] | index($value) != null;
-
-def provider_outcome:
-    . as $value | ["satisfied", "unsatisfied", "incomplete", "unsupported"] | index($value) != null;
-
-def evidence_reference:
-    . == null or (type == "string" and test("^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$") and (split("/") | all(.[]; . != "." and . != "..")));
-
-def observed_rule:
-    fields(["id", "assessment", "remediation", "expected", "observed", "evidence"]; [])
-    and (.id | identifier) and (.assessment | assessment_value) and (.remediation | capability)
-    and (.expected | scalar) and (.observed | scalar) and (.evidence | evidence_reference);
+include "assessment-common";
 
 def observed_provider:
     fields(["id", "version", "source_version", "profile", "content_digest", "outcome", "coverage", "checks"]; [])
-    and (.id | identifier) and (.version | nonempty) and (.source_version | nonempty) and (.profile | nonempty)
-    and (.content_digest | digest) and (.outcome | provider_outcome)
-    and (.coverage as $value | ["complete", "partial", "unavailable"] | index($value) != null)
+    and (.source_version | nonempty) and (del(.source_version, .checks) | native_provider)
     and (.checks | type == "array") and all(.checks[]; observed_rule)
-    and ((.checks | map(.id) | unique | length) == (.checks | length))
-    and (if .coverage == "complete" then .outcome == "satisfied" or .outcome == "unsatisfied" else .outcome != "satisfied" end);
+    and ((.checks | map(.id) | unique | length) == (.checks | length));
 
 def source_matches($provider; $reference):
     $provider.id == $reference.id and $provider.source_version == $reference.version

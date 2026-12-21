@@ -267,6 +267,62 @@ class SupportTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertNotEqual(0, reconcile({**payload, "providers": [invalid]}).returncode)
 
+    def test_assessment_drift_distinguishes_real_changes_and_comparison_boundaries(self):
+        import copy
+        def check(rule, assessment, *, selected=True):
+            return {"provider": "pds", "id": rule, "assessment": assessment, "remediation": "manual", "expected": 1,
+                    "observed": 0 if assessment == "fail" else 1, "selected": selected, "required": selected,
+                    "excluded": not selected, "waiver": None, "evidence": "native/pds.json"}
+
+        before = {"schema_version": 1, "run_id": "before", "started_at": "2026-12-19T10:00:00Z", "finished_at": "2026-12-19T10:01:00Z",
+                  "pds_revision": "fixture", "host": ubuntu_host(), "scope": {"kind": "machine", "principal": None, "privilege": "elevated"},
+                  "policy": {"id": "fixture-policy", "revision": "1", "digest": DIGEST},
+                  "providers": [{"id": "pds", "version": "1", "profile": "workstation", "content_digest": DIGEST,
+                                 "outcome": "incomplete", "coverage": "partial"}],
+                  "artifacts": [{"path": "native/pds.json", "sha256": DIGEST}], "policy_outcome": "unsatisfied",
+                  "checks": [check("linux.aslr", "fail"), check("linux.protected-hardlinks", "pass"),
+                             check("linux.protected-symlinks", "pass"), check("linux.ssh-root-login", "not_checked", selected=False)]}
+        after = copy.deepcopy(before)
+        after["run_id"] = "after"
+        after["policy_outcome"] = "incomplete"
+        after["checks"][0].update(assessment="pass", observed=1)
+        after["checks"][1].update(assessment="fail", observed=0)
+        after["checks"][2].update(assessment="error", observed=None)
+        after["checks"][1]["waiver"] = {"provider": "pds", "rule_id": "linux.protected-hardlinks", "profile": "fixture-policy", "reason": "approved exception", "owner": "operator", "review_by": "2027-01-19"}
+
+        def compare(before_report, after_report):
+            data_dir = SECURITY_ROOT / "data"
+            return subprocess.run(["bash", "-c", 'source "$1"; pds_security_jq -e -L "$2" -f "$2/compare-assessments.jq"',
+                                   "pds-security-test", str(LIBRARY), str(data_dir)], input=json.dumps({"before": before_report, "after": after_report}),
+                                  capture_output=True, text=True, check=False)
+
+        result = compare(before, after)
+        self.assertEqual(0, result.returncode, result.stderr)
+        diff = json.loads(result.stdout)
+        self.assertEqual("comparable", diff["comparison"])
+        self.assertEqual({"linux.aslr": "resolved_finding", "linux.protected-hardlinks": "new_failure",
+                          "linux.protected-symlinks": "new_unknown", "linux.ssh-root-login": "unchanged"},
+                         {rule["id"]: rule["change"] for rule in diff["changes"]})
+        self.assertEqual([{"provider": "pds", "id": "linux.protected-hardlinks", "before": False, "after": True}], diff["exception_changes"])
+        boundary = copy.deepcopy(after)
+        boundary["scope"]["privilege"] = "unprivileged"
+        boundary["providers"][0].update(coverage="unavailable", outcome="incomplete")
+        boundary["checks"].pop()
+        boundary["policy"]["revision"] = "2"
+        result = compare(before, boundary)
+        self.assertEqual(0, result.returncode, result.stderr)
+        diff = json.loads(result.stdout)
+        self.assertEqual("boundary", diff["comparison"])
+        self.assertEqual([], diff["changes"])
+        self.assertEqual({"assessment_scope", "provider_identity_or_coverage", "rule_inventory", "policy_identity"}, set(diff["boundary_reasons"]))
+        self.assertEqual([{"provider": "pds", "id": "linux.ssh-root-login"}], diff["removed_rules"])
+        invalid = copy.deepcopy(after)
+        invalid["checks"][0]["evidence"] = "unrecorded.json"
+        self.assertNotEqual(0, compare(before, invalid).returncode)
+        invalid = copy.deepcopy(after)
+        invalid["checks"].append(invalid["checks"][0])
+        self.assertNotEqual(0, compare(before, invalid).returncode)
+
 
 class ReleasePinTests(unittest.TestCase):
     @classmethod
@@ -660,6 +716,18 @@ class ReleasePinTests(unittest.TestCase):
                 self.assertNotIn('/usr/bin/logger', isolated)
                 with self.assertRaisesRegex(ValueError, "isolation pattern"):
                     isolate_script(source + original_plist.encode(), f"mscp-{release}", "cis_lvl1", path, "fixture", 501)
+
+    def test_tahoe_generator_preserves_script_generation_without_implicit_gem_install(self):
+        from mscp_generator import tahoe_generator_driver
+        original = (b"def main():\n    generate_script()\n    default_audit_plist()\n"
+                    b"    asciidoctor_path = is_asciidoctor_installed()\n    subprocess.run([\"/usr/bin/bundle\", \"install\"])\n"
+                    b"    # finally revert back to the prior directory\n    os.chdir(original_working_directory)\n")
+        driver = tahoe_generator_driver(original)
+        self.assertIn(b"    generate_script()\n    default_audit_plist()", driver)
+        self.assertNotIn(b"/usr/bin/bundle", driver)
+        self.assertIn(b"os.chdir(original_working_directory)", driver)
+        with self.assertRaisesRegex(ValueError, "documentation boundary"):
+            tahoe_generator_driver(original.replace(b"asciidoctor_path =", b"different_path ="))
 
     def test_manifest_updater_discovers_every_release_identity(self):
         import re

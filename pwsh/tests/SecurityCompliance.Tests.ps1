@@ -415,7 +415,7 @@ Describe 'PDS security profile and identity contracts' {
             $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'pinned-tools'
             $untrusted = New-PdsSecurityRunDirectory -Directory $directory -Name 'substituted-tools'
             try {
-                foreach ($name in @('source-lock.json', 'support-matrix.json', 'controls.json', 'empty-exceptions.json', 'support.jq', 'resolve-policy.jq', 'assessment-policy.jq')) {
+                foreach ($name in @('source-lock.json', 'support-matrix.json', 'controls.json', 'empty-exceptions.json', 'support.jq', 'resolve-policy.jq', 'assessment-common.jq', 'assessment-policy.jq', 'compare-assessments.jq')) {
                     Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $source $name)))
                 }
                 $script:SecurityFixtureData = $data.Path
@@ -470,6 +470,38 @@ Describe 'PDS security profile and identity contracts' {
                 $report.providers[0].outcome | Should -Be 'unsatisfied'
                 $report.checks[0].assessment | Should -Be 'fail'
                 $report.checks[0].waiver.reason | Should -Be $reason
+                $before = [ordered]@{
+                    schema_version = 1
+                    run_id         = 'before'
+                    started_at     = '2026-12-19T10:00:00Z'
+                    finished_at    = '2026-12-19T10:01:00Z'
+                    pds_revision   = 'fixture'
+                    host           = $hostIdentity
+                    scope          = @{ kind = 'machine'; principal = $null; privilege = 'elevated' }
+                    policy         = @{ id = 'fixture-policy'; revision = '1'; digest = $digest }
+                    providers      = @($report.providers)
+                    artifacts      = @(@{ path = 'native/pds.json'; sha256 = $digest })
+                    checks         = @($report.checks)
+                    policy_outcome = $report.policy_outcome
+                }
+                $after = $before | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+                $after.run_id = 'after'
+                $after.providers[0].outcome = 'satisfied'
+                $after.checks[0].assessment = 'pass'
+                $after.checks[0].observed = 300
+                $payload = @{ before = $before; after = $after } | ConvertTo-Json -Depth 20 -Compress
+                $compared = Invoke-PdsSecurityPinnedJq -Path $jqExecutable -Arguments @('-e', '-L', $data.Path, '-f', (Join-Path $data.Path 'compare-assessments.jq')) -InputJson $payload
+                $compared.ExitCode | Should -Be 0
+                $difference = ($compared.Output -join "`n") | ConvertFrom-Json
+                $difference.comparison | Should -Be 'comparable'
+                $difference.changes[0].change | Should -Be 'resolved_finding'
+                $after.scope.privilege = 'unprivileged'
+                $payload = @{ before = $before; after = $after } | ConvertTo-Json -Depth 20 -Compress
+                $compared = Invoke-PdsSecurityPinnedJq -Path $jqExecutable -Arguments @('-e', '-L', $data.Path, '-f', (Join-Path $data.Path 'compare-assessments.jq')) -InputJson $payload
+                $compared.ExitCode | Should -Be 0
+                $difference = ($compared.Output -join "`n") | ConvertFrom-Json
+                $difference.comparison | Should -Be 'boundary'
+                $difference.changes.Count | Should -Be 0
                 $policy.rules[0].expected = 0
                 $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
                 { Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19' } | Should -Throw
