@@ -122,9 +122,26 @@ jobs:
           fixture_dir="$(cd "$fixture_dir" && pwd -P)"
           offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-python-offline.XXXXXX")"
           offline_dir="$(cd "$offline_dir" && pwd -P)"
-          "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$fixture_dir"
+          "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$fixture_dir" --generate-for-user "$(id -un)"
           "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$offline_dir" --offline "$fixture_dir/wheelhouse" --generate-for-user "$(id -un)"
           cmp "$fixture_dir/inventory.json" "$offline_dir/inventory.json"
+          cmp "$fixture_dir/generated/upstream-compliance.sh" "$offline_dir/generated/upstream-compliance.sh"
+          cmp "$fixture_dir/generated/generated-inventory.json" "$offline_dir/generated/generated-inventory.json"
+          native_dir="$(sudo mktemp -d /private/tmp/pds-mscp-check.XXXXXX)"
+          sudo mkdir -m 0700 "$native_dir/input" "$native_dir/output"
+          sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
+          for file in artifacts.py dependencies.py mscp_bundle.py mscp_generator.py mscp_results.py mscp_runtime.py native_controls.py; do
+            sudo install -m 0644 "bash/common/security/$file" "$native_dir/bash/common/security/$file"
+          done
+          sudo install -m 0644 bash/common/security/data/source-lock.json bash/common/security/data/controls.json "$native_dir/bash/common/security/data/"
+          sudo install -m 0644 tests/security/test_mscp_results.py "$native_dir/tests/security/"
+          sudo install -m 0600 "$offline_dir/inventory.json" "$native_dir/input/inventory.json"
+          for name in upstream-compliance.sh generator-identity.json generated-inventory.json; do
+            sudo install -m 0600 "$offline_dir/generated/$name" "$native_dir/input/$name"
+          done
+          sudo install -m 0600 "$fixture_dir/generated/generator-identity.json" "$native_dir/input/independent-identity.json"
+          sudo env PDS_SECURITY_MSCP_NATIVE=1 PDS_MSCP_NATIVE_SOURCE="mscp-$EXPECTED_RELEASE" PDS_MSCP_NATIVE_FIXTURE="$native_dir" PDS_MSCP_NATIVE_PRINCIPAL="$(id -un)" \
+            /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_mscp_results.py -v
       - name: Qualify the pinned Lynis release
         shell: bash
         run: |

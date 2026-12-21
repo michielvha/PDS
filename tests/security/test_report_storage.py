@@ -101,6 +101,18 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.reports.load(report, self.tools)
 
+    def test_native_engine_subdirectory_is_protected_by_the_private_run(self):
+        run = self.create_run("before")
+        nested = run / "native/native-engine"
+        nested.mkdir(mode=0o755)
+        nested.chmod(0o755)
+        (nested / "detail.txt").write_text("private native fixture")
+        report = self.seal(run)
+        self.assertIn("native/native-engine/detail.txt", [item["path"] for item in self.reports.load(report, self.tools)["artifacts"]])
+        nested.chmod(0o777)
+        with self.assertRaises(ValueError):
+            self.reports.load(report, self.tools)
+
     def test_unregistered_evidence_and_linked_artifacts_are_refused(self):
         run = self.create_run("before")
         malformed = copy.deepcopy(self.report("before", 0))

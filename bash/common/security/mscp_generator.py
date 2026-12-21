@@ -76,6 +76,18 @@ def isolate_script(raw, source_id, baseline, directory, username, uid):
     script, log_count = re.subn(r'^([ \t]*)/usr/bin/logger "mSCP: [^\n]*$', r'\1: # PDS records native evidence in the private audit log', script, flags=re.MULTILINE)
     if log_count != rule_count * (3 if tahoe else 1) or "/usr/bin/logger" in scan_section(script):
         raise ValueError("Generated mSCP system logging pattern changed")
+    debug_start = "###################  DEBUG MODE - hold shift when running the script  ###################"
+    debug_end = "###################  COMMANDS START BELOW THIS LINE  ###################"
+    if script.count(debug_start) != 1 or script.count(debug_end) != 1:
+        raise ValueError("Generated mSCP script differs from the qualified debug boundary")
+    before, remainder = script.split(debug_start, 1)
+    debug, after = remainder.split(debug_end, 1)
+    if "set -o xtrace -o verbose" not in debug or "shiftKeyDown=" not in debug:
+        raise ValueError("Generated mSCP debug stage is ambiguous")
+    script = before + debug_end + after
+    # Keep the upstream scan function and its dependencies. Exclude the
+    # remediation function and option dispatcher from the executable copy.
+    script = script.split("run_fix(){", 1)[0] + "\ncheck=1\nrun_scan\n"
     guard = '\n[[ $# -eq 1 && "$1" == "--check" ]] || { print -u2 "Only the check-only operation is permitted"; exit 2; }\n'
     shebang, separator, body = script.partition("\n")
     if not separator:

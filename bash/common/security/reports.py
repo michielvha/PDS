@@ -65,13 +65,18 @@ def validate_report(report, tools):
 
 def artifact_inventory(run):
     """Hash the complete native evidence tree without following any links."""
+    if not run.private:
+        raise ValueError("Assessment evidence requires a private run directory")
     inventory = []
     pending = [("native",)]
     entries = 0
     while pending:
         parts = pending.pop()
         run.verify()
-        with TrustedDirectory(run.path.joinpath(*parts), private=True) as directory:
+        # Native engines can create readable nested directories. The held
+        # private run and native roots protect those descendants, and every
+        # nested directory must still prohibit untrusted writers and links.
+        with TrustedDirectory(run.path.joinpath(*parts), private=parts == ("native",)) as directory:
             for name in sorted(os.listdir(directory.fd)):
                 if name in (".", "..") or not PART.fullmatch(name):
                     raise ValueError("Unsupported private evidence filename")

@@ -694,7 +694,9 @@ class ReleasePinTests(unittest.TestCase):
                 original_plist = "/Library/Preferences/org.cis_lvl1.audit.plist"
                 original_log = "/Library/Logs/" + ("" if release == 26 else "${CURR_HOSTNAME}_") + "cis_lvl1_baseline.log"
                 user_line = "CURRENT_USER=$(/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow lastUserName)" if release == 26 else "CURRENT_USER=$( /usr/bin/defaults read /Library/Preferences/com.apple.loginwindow lastUserName )"
-                lines = ["#!/bin/zsh", user_line, "CURR_USER_UID=$(/usr/bin/id -u $CURRENT_USER)",
+                lines = ["#!/bin/zsh", "###################  DEBUG MODE - hold shift when running the script  ###################",
+                         "shiftKeyDown=fixture", "set -o xtrace -o verbose",
+                         "###################  COMMANDS START BELOW THIS LINE  ###################", user_line, "CURR_USER_UID=$(/usr/bin/id -u $CURRENT_USER)",
                          'find /Library/Preferences -name "org.*.audit.plist"',
                          'run_scan(){', '#####----- Rule: fixture_rule -----#####', '/usr/bin/mcxrefresh -u $CURR_USER_UID',
                          'result=$(/usr/bin/defaults read /Library/Preferences/com.apple.example nativeCheck)']
@@ -714,6 +716,9 @@ class ReleasePinTests(unittest.TestCase):
                 self.assertNotIn(original_log, isolated)
                 self.assertNotIn('/usr/bin/mcxrefresh -u', isolated)
                 self.assertNotIn('/usr/bin/logger', isolated)
+                self.assertNotIn('run_fix(){', isolated)
+                self.assertNotIn('set -o xtrace', isolated)
+                self.assertTrue(isolated.endswith('check=1\nrun_scan\n'))
                 with self.assertRaisesRegex(ValueError, "isolation pattern"):
                     isolate_script(source + original_plist.encode(), f"mscp-{release}", "cis_lvl1", path, "fixture", 501)
 
