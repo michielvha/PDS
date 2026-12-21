@@ -208,6 +208,7 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
           python3 -B -m unittest discover -s tests/security -p test_report_storage.py -v
           python3 -B -m unittest discover -s tests/security -p test_macos_management.py -v
+          python3 -B -m unittest discover -s tests/security -p test_macos_time_actions.py -v
           python3 -B -m unittest discover -s tests/security -p test_lynis_isolation.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 
@@ -223,7 +224,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the native release and provision the exact read-only scanner
+      - name: Run elevated assessments and an exact-restoration macOS control fixture
         shell: bash
         run: |
           source_dir="$(mktemp -d "$RUNNER_TEMP/pds-lynis-elevated.XXXXXX")"
@@ -239,11 +240,14 @@ jobs:
           sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
           sudo install -m 0644 bash/common/security/*.py "$native_dir/bash/common/security/"
           sudo install -m 0644 bash/common/security/data/* "$native_dir/bash/common/security/data/"
-          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py "$native_dir/tests/security/"
+          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py tests/security/test_macos_time_actions.py "$native_dir/tests/security/"
           sudo install -m 0600 "$source_dir"/lynis-*.tar.gz "$native_dir/offline/"
           sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/lynis_bundle.py" stage "$native_dir/tools" --offline "$native_dir/offline"
           sudo env PDS_SECURITY_NATIVE_LYNIS_ELEVATED=1 PDS_LYNIS_ELEVATED_FIXTURE="$native_dir" \
             /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_lynis_isolation.py -v
+          if [[ "$(uname -s)" == Darwin ]]; then
+            sudo env PDS_SECURITY_NATIVE_MACOS_TIME=1 /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_macos_time_actions.py -v
+          fi
           jq_source="$(mktemp -d "$RUNNER_TEMP/pds-jq-elevated.XXXXXX")"
           jq_source="$(cd "$jq_source" && pwd -P)"
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$jq_source"
