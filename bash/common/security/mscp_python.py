@@ -13,6 +13,7 @@ from pathlib import Path
 from artifacts import TrustedDirectory, verify_source_tree
 from dependencies import load_release_manifest
 from mscp_bundle import MAX_TREE_BYTES, read_bundle
+from mscp_generator import generate
 from profile_discovery import discover_profiles
 
 
@@ -147,6 +148,7 @@ def main():
     parser.add_argument("source_directory")
     parser.add_argument("destination")
     parser.add_argument("--offline")
+    parser.add_argument("--generate-for-user")
     options = parser.parse_args()
     try:
         interpreter, installed = prepare_dependencies(options.destination, options.source_id, offline=options.offline)
@@ -155,6 +157,9 @@ def main():
             directory.write_new("inventory.json", json.dumps(inventory, indent=2).encode())
         print(json.dumps({"python": PYTHON_VERSION, "dependency_count": len(installed), "baseline_sha256": inventory["baseline_sha256"],
                           "rule_count": len(inventory["rules"])}, indent=2))
+        if options.generate_for_user:
+            generated = generate(options.source_directory, options.source_id, interpreter, options.destination, options.generate_for_user, inventory)
+            print(json.dumps({key: value for key, value in generated.items() if not key.startswith("audit_")}, indent=2))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"PDS security mSCP Python: {error}", file=sys.stderr)

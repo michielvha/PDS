@@ -122,7 +122,7 @@ jobs:
           offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-python-offline.XXXXXX")"
           offline_dir="$(cd "$offline_dir" && pwd -P)"
           "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$fixture_dir"
-          "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$offline_dir" --offline "$fixture_dir/wheelhouse"
+          "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$offline_dir" --offline "$fixture_dir/wheelhouse" --generate-for-user "$(id -un)"
           cmp "$fixture_dir/inventory.json" "$offline_dir/inventory.json"
       - name: Qualify the pinned Lynis release
         shell: bash

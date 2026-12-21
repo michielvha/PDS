@@ -630,6 +630,37 @@ class ReleasePinTests(unittest.TestCase):
             discovered = {mscp_python.canonical_package(match["depName"]): match["currentValue"] for match in re.finditer(pattern, data.decode())}
             self.assertEqual({name: pin["version"] for name, pin in locked.items()}, discovered)
 
+    def test_mscp_generator_changes_only_pinned_audit_destinations_and_explicit_scope(self):
+        from mscp_generator import isolate_script
+        for release in (26, 27):
+            with self.subTest(release=release):
+                path = Path("/private/tmp/pds-fixture")
+                original_plist = "/Library/Preferences/org.cis_lvl1.audit.plist"
+                original_log = "/Library/Logs/" + ("" if release == 26 else "${CURR_HOSTNAME}_") + "cis_lvl1_baseline.log"
+                user_line = "CURRENT_USER=$(/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow lastUserName)" if release == 26 else "CURRENT_USER=$( /usr/bin/defaults read /Library/Preferences/com.apple.loginwindow lastUserName )"
+                lines = ["#!/bin/zsh", user_line, "CURR_USER_UID=$(/usr/bin/id -u $CURRENT_USER)",
+                         'find /Library/Preferences -name "org.*.audit.plist"',
+                         'run_scan(){', '#####----- Rule: fixture_rule -----#####', '/usr/bin/mcxrefresh -u $CURR_USER_UID',
+                         'result=$(/usr/bin/defaults read /Library/Preferences/com.apple.example nativeCheck)']
+                lines.extend(['/usr/bin/logger "mSCP: fixture_rule passed"'] * (3 if release == 26 else 1))
+                lines.extend(['}', 'run_fix(){', '/usr/bin/mcxrefresh -u $CURR_USER_UID', '}'])
+                lines.extend([f'echo "{original_plist}"'] * (4 if release == 26 else 3))
+                lines.extend([f'echo "{original_log}"'] * (2 if release == 26 else 1))
+                if release == 27:
+                    lines.append('echo "/Library/Logs/${CURR_HOSTNAME}_cis_lvl1_baseline.csv"')
+                source = ("\n".join(lines) + "\n").encode()
+                isolated = isolate_script(source, f"mscp-{release}", "cis_lvl1", path, "fixture", 501).decode()
+                self.assertIn('"$1" == "--check"', isolated)
+                self.assertIn('CURRENT_USER="fixture"', isolated)
+                self.assertIn('CURR_USER_UID="501"', isolated)
+                self.assertIn('result=$(/usr/bin/defaults read /Library/Preferences/com.apple.example nativeCheck)', isolated)
+                self.assertNotIn(original_plist, isolated)
+                self.assertNotIn(original_log, isolated)
+                self.assertNotIn('/usr/bin/mcxrefresh -u', isolated)
+                self.assertNotIn('/usr/bin/logger', isolated)
+                with self.assertRaisesRegex(ValueError, "isolation pattern"):
+                    isolate_script(source + original_plist.encode(), f"mscp-{release}", "cis_lvl1", path, "fixture", 501)
+
     def test_manifest_updater_discovers_every_release_identity(self):
         import re
         manifest = (SECURITY_ROOT / "data/source-lock.json").read_text()
