@@ -21,6 +21,9 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertIn("lynis_bundle.py stage", lynis["run"])
         self.assertIn("lynis_bundle.py version", lynis["run"])
         self.assertIn("--offline", lynis["run"])
+        packages = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Verify OpenSCAP distribution package identities")
+        self.assertEqual("matrix.system == 'Linux'", packages["if"])
+        self.assertIn("apt_packages.py", packages["run"])
         windows = workflow["jobs"]["windows-native"]["strategy"]["matrix"]["runner"]
         self.assertEqual({"windows-2022", "windows-2025"}, set(windows))
         native_check = next(step for step in workflow["jobs"]["windows-native"]["steps"] if step.get("uses", "").startswith("vhco-pro/pwsh-ci-action@"))

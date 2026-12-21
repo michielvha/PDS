@@ -88,6 +88,13 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$offline_dir" --offline "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$offline_dir"
+      - name: Verify OpenSCAP distribution package identities
+        if: matrix.system == 'Linux'
+        shell: bash
+        run: |
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-openscap-packages.XXXXXX")"
+          fixture_dir="$(cd "$fixture_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/apt_packages.py "$fixture_dir"
       - name: Run read-only policy and disposable artifact fixtures
         shell: bash
         run: |

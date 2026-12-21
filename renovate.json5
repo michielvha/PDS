@@ -51,6 +51,17 @@
       ],
       "datasourceTemplate": "github-tags",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^bash/common/security/data/apt-packages\\.json$/"
+      ],
+      "matchStrings": [
+        "\"registry\":\\s*\"(?<registryUrl>[^\"\\n]+)\",\\s*\"name\":\\s*\"(?<depName>[^\"\\n]+)\",\\s*\"version\":\\s*\"(?<currentValue>[^\"\\n]+)\""
+      ],
+      "datasourceTemplate": "deb",
+      "versioningTemplate": "deb"
     }
   ],
   "packageRules": [

@@ -434,6 +434,39 @@ class ReleasePinTests(unittest.TestCase):
                 self.dependencies.stage_platform_jq(self.destination)
         self.assertEqual(b"not a verified executable", candidate.read_bytes())
 
+    def test_apt_package_identity_requires_exact_signed_metadata_and_offline_digest(self):
+        import apt_packages
+        pin = apt_packages.AptPackagePin(distribution="ubuntu", release="24.04", name="openscap-scanner",
+                                         version="1.3.9+dfsg-1.1ubuntu2", architecture="amd64",
+                                         registry="https://archive.ubuntu.com/ubuntu?suite=noble&components=universe&binaryArch=amd64",
+                                         sha256=hashlib.sha256(self.content).hexdigest())
+        metadata = (f"Package: {pin.name}\nVersion: {pin.version}\nArchitecture: {pin.architecture}\n"
+                    f"Filename: pool/universe/o/openscap/{pin.filename}\nSize: {len(self.content)}\nSHA256: {pin.sha256}\n")
+        identity = apt_packages.resolve_metadata(pin, metadata)
+        self.assertEqual(pin.filename, identity["filename"])
+        self.assertEqual(pin.sha256, identity["sha256"])
+        self.assertEqual(self.content, apt_packages.verify_bytes(pin, self.content, identity))
+        for malformed in (metadata.replace(pin.version, "9.9.9"), metadata.replace(pin.architecture, "arm64"),
+                          metadata.replace("pool/universe/o/openscap/", "../../"), metadata.replace(pin.sha256, "0" * 64), metadata + "\n" + metadata):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                apt_packages.resolve_metadata(pin, malformed)
+        with self.assertRaises(ValueError):
+            apt_packages.verify_bytes(pin, b"substituted", identity)
+        from dataclasses import replace
+        with self.assertRaisesRegex(ValueError, "offline"):
+            apt_packages.verify_bytes(replace(pin, sha256=""), self.content)
+        self.assertEqual(self.content, apt_packages.verify_bytes(pin, self.content))
+        targets = apt_packages.load_pins(SECURITY_ROOT / "data")
+        self.assertEqual({("ubuntu", "22.04"), ("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")},
+                         {(item.distribution, item.release) for item in targets})
+        import re
+        lock = (SECURITY_ROOT / "data/apt-packages.json").read_text()
+        managers = json.loads((ROOT / "renovate.json5").read_text())["customManagers"]
+        manager = next(manager for manager in managers if any("apt-packages" in pattern for pattern in manager["managerFilePatterns"]))
+        pattern = re.sub(r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", manager["matchStrings"][0])
+        self.assertEqual({(item.registry, item.name, item.version) for item in targets},
+                         {(match["registryUrl"], match["depName"], match["currentValue"]) for match in re.finditer(pattern, lock)})
+
     def test_manifest_updater_discovers_every_release_identity(self):
         import re
         manifest = (SECURITY_ROOT / "data/source-lock.json").read_text()
