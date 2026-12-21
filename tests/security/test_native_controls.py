@@ -4,6 +4,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -37,14 +38,56 @@ class NativeControlTests(unittest.TestCase):
             evidence = self.adapter.macos_evidence(self.catalogue)
         self.assertEqual(["error", "not_checked", "not_checked"], [rule["assessment"] for rule in evidence["checks"]])
 
+    def test_ssh_settings_keep_individual_context_results_and_unknowns(self):
+        scope = self.adapter.SshConnectionScope("root", "127.0.0.1", "localhost", "127.0.0.1", 22)
+        raw = "passwordauthentication yes\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\n"
+        with patch.object(self.adapter, "read_ssh_effective", return_value=(raw, "a" * 64)):
+            evidence = self.adapter.ssh_evidence(self.catalogue, scope)
+        self.assertEqual(["fail", "pass", "pass", "pass"], [rule["assessment"] for rule in evidence["checks"]])
+        self.assertTrue(all(not state["activation_verified"] for state in evidence["native"].values()))
+        with patch.object(self.adapter, "read_ssh_effective", return_value=(raw + "pubkeyauthentication no\n", "a" * 64)):
+            evidence = self.adapter.ssh_evidence(self.catalogue, scope)
+        self.assertEqual(["fail", "pass", "error", "pass"], [rule["assessment"] for rule in evidence["checks"]])
+        with patch.object(self.adapter, "read_ssh_effective") as query:
+            evidence = self.adapter.ssh_evidence(self.catalogue)
+            query.assert_not_called()
+        self.assertTrue(all(rule["assessment"] == "not_checked" for rule in evidence["checks"]))
+        invalid = self.adapter.SshConnectionScope("-bad", "127.0.0.1", "localhost", "127.0.0.1", 22)
+        with self.assertRaises(ValueError):
+            invalid.argument()
+
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_READBACK") == "1" and platform.system() == "Linux", "disposable native Linux only")
     def test_real_linux_kernel_readback_matches_native_sysctl(self):
         evidence = self.adapter.collect()
         for rule in evidence["checks"]:
+            if rule["id"] not in self.adapter.LINUX_SYSCTLS:
+                self.assertEqual("not_checked", rule["assessment"])
+                continue
             native_key = self.adapter.LINUX_SYSCTLS[rule["id"]].replace("/", ".")
             native = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", native_key], text=True).strip())
             self.assertEqual(native, rule["observed"])
             self.assertEqual("pass" if native == rule["expected"] else "fail", rule["assessment"])
+
+    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_READBACK") == "1" and platform.system() == "Linux" and os.geteuid() == 0,
+                         "disposable elevated native Linux only")
+    def test_real_sshd_evaluates_selected_match_context_without_starting_daemon(self):
+        with tempfile.TemporaryDirectory(prefix="pds-sshd-config-") as name:
+            directory = Path(name)
+            key = directory / "host-key"
+            subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+            config = directory / "sshd_config"
+            settings = (f"HostKey {key}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\n"
+                        "PermitRootLogin no\nMatch Address 127.0.0.2\n    PasswordAuthentication yes\n")
+            config.write_text(settings)
+            primary = self.adapter.SshConnectionScope("root", "127.0.0.1", "localhost", "127.0.0.1", 22)
+            alternate = self.adapter.SshConnectionScope("root", "127.0.0.2", "localhost", "127.0.0.1", 22)
+            normal = self.adapter.ssh_evidence(self.catalogue, primary, config_path=config)
+            changed = self.adapter.ssh_evidence(self.catalogue, alternate, config_path=config)
+            self.assertEqual(["pass"] * 4, [rule["assessment"] for rule in normal["checks"]])
+            self.assertEqual(["fail", "pass", "pass", "pass"], [rule["assessment"] for rule in changed["checks"]])
+            self.assertNotEqual(normal["native"]["linux.ssh-password-auth"]["connection_scope_sha256"],
+                                changed["native"]["linux.ssh-password-auth"]["connection_scope_sha256"])
+            self.assertEqual(settings, config.read_text())
 
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_READBACK") == "1" and platform.system() == "Darwin" and os.geteuid() == 0,
                          "disposable elevated native Mac only")

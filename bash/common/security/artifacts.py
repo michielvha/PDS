@@ -227,7 +227,7 @@ def stage_verified_tree(bundle, destination, name, *, max_file_bytes):
         raise
 
 
-def verify_source_tree(bundle, path, *, max_file_bytes, generated_roots=()):
+def verify_source_tree(bundle, path, *, max_file_bytes, generated_paths=()):
     """Refuse altered file bytes, permissions, unexpected files or directories."""
     root = Path(path).absolute()
     directories, files = bundle["directories"], bundle["files"]
@@ -235,10 +235,10 @@ def verify_source_tree(bundle, path, *, max_file_bytes, generated_roots=()):
         expected = {entry[-1] for entry in (*directories, *files) if entry and entry[:-1] == parts}
         with TrustedDirectory(root.joinpath(*parts), private=True) as directory:
             actual = set(os.listdir(directory.fd))
-            if not parts:
-                actual -= set(generated_roots) - expected
+            permitted = {entry[-1] for entry in generated_paths if entry and entry[:-1] == parts}
+            actual -= permitted - expected
             if actual != expected:
-                raise ValueError("Source tree differs from the verified release inventory")
+                raise ValueError(f"Source tree differs from the verified release inventory at {'/'.join(parts) or '.'}")
             for entry in files:
                 if entry[:-1] != parts:
                     continue

@@ -97,7 +97,7 @@ def generate(source_directory, source_id, interpreter, destination, username, in
             run.write_new("generator.stderr", result.stderr)
             if result.returncode:
                 raise ValueError(f"Pinned mSCP generator failed (exit {result.returncode}): {result.stderr.decode(errors='replace').strip()[-500:]}")
-            verify_source_tree(bundle, tree.path, max_file_bytes=MAX_TREE_BYTES, generated_roots=("build", "custom"))
+            verify_source_tree(bundle, tree.path, max_file_bytes=MAX_TREE_BYTES, generated_paths=(("build", baseline),))
             with TrustedDirectory(tree.path / "build" / baseline, private=True) as build, run.create_run("audit") as audit:
                 original = build.read(f"{baseline}_compliance.sh", max_bytes=MAX_TREE_BYTES)
                 generated_ids = check_rule_ids(original.decode("utf-8"))

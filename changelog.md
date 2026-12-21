@@ -31,6 +31,7 @@
 - Pin and verify mSCP native Python wheel dependencies and the complete release-matched baseline inventory.
 - Generate the release-matched native mSCP check script and confine its audit artifacts and explicit target identity without refreshing managed preferences.
 - Independently assess Linux kernel settings, Windows machine policy and Mac firewall and time settings through native read-only interfaces.
+- Read independently evaluated OpenSSH configuration settings for explicit connection contexts, retaining uncertain and unknown evidence.
 - Preserve every original HardeningKitty policy row, including separate machine and user scopes and disambiguated native rule identifiers for distinct settings.
 - Keep Btrfs allocation headroom from the Fedora storage maintenance: a new `balance` mode and hourly `pds-btrfs-balance` timer check per-device unallocated space against what the metadata profile needs (two devices for RAID1), aiming for 16 GiB at night and 8 GiB by day. When a device is short it balances data chunks off it in bounded, load-guarded batches. `--dry-run` previews it.
 - Docker retention also prunes build cache unused for 72 hours and dangling images older than a day. Volumes and containers stay untouched.

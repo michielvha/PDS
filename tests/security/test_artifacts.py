@@ -88,6 +88,20 @@ class ArtifactTests(unittest.TestCase):
                 directory.replace("journal.json", b"prepared", b"rolled_back")
             self.assertEqual(b"applying", directory.read("journal.json"))
 
+    def test_verified_source_tree_allows_only_the_declared_generated_subdirectory(self):
+        bundle = {"directories": {(), ("build",), ("src",)},
+                  "files": {("build", ".gitignore"): (b"original", False), ("src", "rule.yaml"): (b"verified", False)}}
+        with self.artifacts.stage_verified_tree(bundle, self.root, "source", max_file_bytes=1024) as tree:
+            with self.artifacts.TrustedDirectory(tree.path / "build", private=True) as build:
+                with build.create_run("baseline") as generated:
+                    generated.write_new("result.sh", b"generated output")
+                self.artifacts.verify_source_tree(bundle, tree.path, max_file_bytes=1024, generated_paths=(("build", "baseline"),))
+                with build.create_run("unexpected"):
+                    pass
+                with self.assertRaisesRegex(ValueError, "inventory at build"):
+                    self.artifacts.verify_source_tree(bundle, tree.path, max_file_bytes=1024, generated_paths=(("build", "baseline"),))
+                self.assertEqual(b"original", build.read(".gitignore"))
+
     def test_lock_contention_returns_busy_and_releases(self):
         lock_path = self.root / "operation.lock"
         lock_path.write_bytes(b"")

@@ -74,14 +74,15 @@ jobs:
         run: |
           if [[ "$(uname -s)" == Darwin ]]; then
             native_dir="$(sudo mktemp -d /private/tmp/pds-native-control.XXXXXX)"
-            sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
-            sudo install -m 0644 bash/common/security/native_controls.py bash/common/security/artifacts.py "$native_dir/bash/common/security/"
-            sudo install -m 0644 bash/common/security/data/controls.json "$native_dir/bash/common/security/data/"
-            sudo install -m 0644 tests/security/test_native_controls.py "$native_dir/tests/security/"
-            sudo env PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_native_controls.py -v
           else
-            PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_native_controls.py -v
+            native_dir="$(sudo mktemp -d /tmp/pds-native-control.XXXXXX)"
+            if [[ ! -d /run/sshd ]]; then sudo mkdir /run/sshd; fi
           fi
+          sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
+          sudo install -m 0644 bash/common/security/native_controls.py bash/common/security/artifacts.py "$native_dir/bash/common/security/"
+          sudo install -m 0644 bash/common/security/data/controls.json "$native_dir/bash/common/security/data/"
+          sudo install -m 0644 tests/security/test_native_controls.py "$native_dir/tests/security/"
+          sudo env PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_native_controls.py -v
       - name: Acquire the verified JSON dependency
         shell: bash
         run: |
