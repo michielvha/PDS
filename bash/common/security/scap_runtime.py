@@ -99,7 +99,7 @@ def audit_native_profile(pins, content_directory, content_profile, destination):
             arguments = ["xccdf", "eval", "--profile", inventory["profile_id"], "--results", str(native.path / "result.xml"),
                          str(content.path / filename)]
             try:
-                result = native_scanner_command(descriptor, arguments, timeout=360, cwd=native.path)
+                result = native_scanner_command(descriptor, arguments, timeout=600, cwd=native.path)
                 code, stdout, stderr = result.returncode, result.stdout, result.stderr
             except subprocess.TimeoutExpired as error:
                 code, stdout, stderr = 124, error.stdout or b"", error.stderr or b""

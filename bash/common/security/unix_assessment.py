@@ -13,7 +13,6 @@ import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
 from apt_packages import load_pins
 from dependencies import load_release_manifest
-from lynis_bundle import read_bundle
 from profile_discovery import DATA, discover_profiles, policy_input
 from reports import checked_digest, encoded, filter_result, finish_assessment
 
@@ -69,20 +68,11 @@ def collect_pds(host, directory, ssh_scope):
             "outcome": outcome, "coverage": coverage, "checks": checks}
 
 
-def collect_lynis(host, directory, tool_directory):
+def collect_lynis(host, directory, tool_directory, execution_directory):
     pin = load_release_manifest().require_asset("lynis")
-    if os.geteuid() == 0:
-        # The pinned elevated scanner cannot currently isolate its PID file.
-        inventory = lynis_audit.core_inventory(read_bundle(pin, tool_directory))
-        result = {"version": pin.release, "coverage": "unavailable", "outcome": "incomplete",
-                  "rules": [{"id": rule, "assessment": "not_checked"} for rule in inventory],
-                  "errors": ["isolated_elevated_execution_unavailable"]}
-        directory.write_new("unavailable.json", encoded(result))
-        evidence = "native/lynis/unavailable.json"
-    else:
-        role = "workstation" if host["role"] == "workstation" else "server"
-        result = lynis_audit.audit(tool_directory, directory.path, role)
-        evidence = "native/lynis/native/normalized.json"
+    role = "workstation" if host["role"] == "workstation" else "server"
+    result = lynis_audit.audit(tool_directory, directory.path, role, execution_directory=execution_directory)
+    evidence = "native/lynis/native/normalized.json"
     return {"id": "lynis", "version": result["version"], "source_version": pin.release, "profile": "system", "content_digest": pin.sha256,
             "outcome": result["outcome"], "coverage": result["coverage"], "checks": normalized_checks(result["rules"], evidence)}
 
@@ -109,7 +99,7 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
     if candidates is None:
         raise ValueError("The local operating system does not support this assessment role")
     with OperationLock(lock_path, owner_uid=lock_owner), TrustedDirectory(output) as parent:
-        with parent.create_run("audit-" + uuid.uuid4().hex) as run, run.create_run("native") as native:
+        with parent.create_run("audit-" + uuid.uuid4().hex) as run, run.create_run("native") as native, run.create_run("execution") as execution:
             started = timestamp()
             host_path = native.path / "host.json"
             native.write_new("host.json", encoded(host))
@@ -124,7 +114,7 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
                     if provider_id == "pds":
                         result = collect_pds(host, directory, ssh_scope)
                     elif provider_id == "lynis" and lynis_directory is not None:
-                        result = collect_lynis(host, directory, lynis_directory)
+                        result = collect_lynis(host, directory, lynis_directory, execution.path)
                     elif provider_id == "openscap" and openscap_directory is not None:
                         candidate = next(item for item in candidates if item["id"] == provider_id)
                         result = collect_openscap(host, candidate, directory, openscap_directory)

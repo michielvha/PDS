@@ -101,6 +101,15 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.reports.load(report, self.tools)
 
+    def test_provisioned_runtime_sources_remain_outside_the_native_evidence_inventory(self):
+        run = self.create_run("before")
+        execution = run / "execution"
+        execution.mkdir(mode=0o700)
+        (execution / "source+alias").write_bytes(b"verified-provider-source-fixture")
+        report = self.seal(run)
+        loaded = self.reports.load(report, self.tools)
+        self.assertEqual(["native/diagnostics.log", "native/pds.json"], [item["path"] for item in loaded["artifacts"]])
+
     def test_native_engine_subdirectory_is_protected_by_the_private_run(self):
         run = self.create_run("before")
         nested = run / "native/native-engine"

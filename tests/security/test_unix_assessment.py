@@ -92,10 +92,11 @@ class UnixAssessmentTests(unittest.TestCase):
         result = self.reports.load(self.run_audit(host, lynis_directory=lynis, openscap_directory=openscap), self.tools)
         self.assertEqual({(rule["provider"], rule["id"]) for rule in policy["rules"]}, {(check["provider"], check["id"]) for check in result["checks"]})
         self.assertEqual({"pds", "lynis"} | ({"openscap"} if openscap else set()), {provider["id"] for provider in result["providers"]})
-        self.assertEqual("unprivileged", result["scope"]["privilege"])
+        self.assertEqual("elevated" if os.geteuid() == 0 else "unprivileged", result["scope"]["privilege"])
         self.assertTrue(all(check["assessment"] != "pass" for check in result["checks"] if check["provider"] == "lynis"))
         self.assertNotEqual("satisfied", next(provider for provider in result["providers"] if provider["id"] == "lynis")["outcome"])
         self.assertIn("native/lynis/native/lynis-report.dat", [artifact["path"] for artifact in result["artifacts"]])
+        self.assertFalse(any("lynis-runtime" in artifact["path"] for artifact in result["artifacts"]))
         if openscap:
             self.assertIn("native/openscap/native/result.xml", [artifact["path"] for artifact in result["artifacts"]])
 

@@ -19,7 +19,7 @@ jobs:
   unix-native:
     name: Unix security fixtures (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -211,10 +211,10 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_lynis_isolation.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 
-  unix-elevated-lynis:
-    name: Elevated Lynis isolation (${{ matrix.runner }})
+  unix-elevated-assessment:
+    name: Elevated Unix assessment (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -235,17 +235,35 @@ jobs:
           else
             native_dir="$(sudo mktemp -d /tmp/pds-lynis-native.XXXXXX)"
           fi
-          sudo mkdir -m 0700 "$native_dir/offline" "$native_dir/tools" "$native_dir/output"
+          sudo mkdir -m 0700 "$native_dir/offline" "$native_dir/tools" "$native_dir/output" "$native_dir/jq-offline" "$native_dir/jq" "$native_dir/scap-content"
           sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
-          for file in artifacts.py dependencies.py lynis_bundle.py lynis_audit.py native_controls.py; do
-            sudo install -m 0644 "bash/common/security/$file" "$native_dir/bash/common/security/$file"
-          done
-          sudo install -m 0644 bash/common/security/data/source-lock.json bash/common/security/data/controls.json "$native_dir/bash/common/security/data/"
-          sudo install -m 0644 tests/security/test_lynis_isolation.py "$native_dir/tests/security/"
+          sudo install -m 0644 bash/common/security/*.py "$native_dir/bash/common/security/"
+          sudo install -m 0644 bash/common/security/data/* "$native_dir/bash/common/security/data/"
+          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py "$native_dir/tests/security/"
           sudo install -m 0600 "$source_dir"/lynis-*.tar.gz "$native_dir/offline/"
           sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/lynis_bundle.py" stage "$native_dir/tools" --offline "$native_dir/offline"
           sudo env PDS_SECURITY_NATIVE_LYNIS_ELEVATED=1 PDS_LYNIS_ELEVATED_FIXTURE="$native_dir" \
             /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_lynis_isolation.py -v
+          jq_source="$(mktemp -d "$RUNNER_TEMP/pds-jq-elevated.XXXXXX")"
+          jq_source="$(cd "$jq_source" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$jq_source"
+          sudo install -m 0600 "$jq_source"/jq-* "$native_dir/jq-offline/"
+          sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/dependencies.py" stage-jq "$native_dir/jq" --offline "$native_dir/jq-offline"
+          native_scap=""
+          if [[ "$(uname -s)" == Linux ]]; then
+            package_dir="$(mktemp -d "$RUNNER_TEMP/pds-scap-elevated.XXXXXX")"
+            package_dir="$(cd "$package_dir" && pwd -P)"
+            /usr/bin/python3 -E -s -B bash/common/security/apt_packages.py "$package_dir"
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "$package_dir"/*.deb
+            content_dir="$(mktemp -d "$RUNNER_TEMP/pds-scap-content-elevated.XXXXXX")"
+            content_dir="$(cd "$content_dir" && pwd -P)"
+            /usr/bin/python3 -E -s -B bash/common/security/scap_runtime.py "$content_dir"
+            sudo install -m 0600 "$content_dir"/content/*.xml "$native_dir/scap-content/"
+            native_scap="$native_dir/scap-content"
+          fi
+          sudo env PDS_SECURITY_NATIVE_AUDIT=1 PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" PDS_LYNIS_TOOL_DIRECTORY="$native_dir/tools" PDS_SCAP_CONTENT_DIRECTORY="$native_scap" \
+            /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_assessment.py -v
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})

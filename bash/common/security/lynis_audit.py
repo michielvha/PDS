@@ -126,7 +126,7 @@ def isolate_bundle(bundle, destination):
     return {**bundle, "files": files}
 
 
-def audit(directory, destination, role):
+def audit(directory, destination, role, *, execution_directory=None):
     if role not in ("workstation", "server"):
         raise ValueError("Unsupported Lynis assessment role")
     pin = load_release_manifest().require_asset("lynis")
@@ -137,7 +137,7 @@ def audit(directory, destination, role):
         verify_bundle(bundle, original.path)
         with parent.create_run("native") as native:
             isolated = isolate_bundle(bundle, native.path)
-            with stage_verified_tree(isolated, parent.path, "execution", max_file_bytes=MAX_TREE_BYTES) as trusted:
+            with stage_verified_tree(isolated, execution_directory or parent.path, "lynis-runtime", max_file_bytes=MAX_TREE_BYTES) as trusted:
                 profile = (f"machine-role={role}\nrefresh-repositories=no\nskip-upgrade-test=yes\n"
                            "skip-plugins=yes\nupload=no\n").encode()
                 native.write_new("pds.prf", profile)
