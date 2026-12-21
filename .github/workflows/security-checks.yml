@@ -83,6 +83,17 @@ jobs:
           sudo install -m 0644 bash/common/security/data/controls.json "$native_dir/bash/common/security/data/"
           sudo install -m 0644 tests/security/test_native_controls.py "$native_dir/tests/security/"
           sudo env PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_native_controls.py -v
+      - name: Verify reversible Linux kernel controls on the disposable runner
+        if: matrix.system == 'Linux'
+        shell: bash
+        run: |
+          native_dir="$(sudo mktemp -d /tmp/pds-native-sysctl.XXXXXX)"
+          sudo mkdir -p "$native_dir/bash/common/security" "$native_dir/tests/security"
+          for file in artifacts.py native_controls.py transactions.py sysctl_actions.py; do
+            sudo install -m 0644 "bash/common/security/$file" "$native_dir/bash/common/security/$file"
+          done
+          sudo install -m 0644 tests/security/test_sysctl_actions.py "$native_dir/tests/security/"
+          sudo env PDS_SECURITY_NATIVE_SYSCTL=1 /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_sysctl_actions.py -v
       - name: Acquire the verified JSON dependency
         shell: bash
         run: |
@@ -194,6 +205,7 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_support.py -v
           python3 -B -m unittest discover -s tests/security -p test_artifacts.py -v
           python3 -B -m unittest discover -s tests/security -p test_linux_remediation.py -v
+          python3 -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
           python3 -B -m unittest discover -s tests/security -p test_report_storage.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 

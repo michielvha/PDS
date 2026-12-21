@@ -207,6 +207,25 @@ class TrustedDirectory:
                 os.unlink(temporary, dir_fd=self.fd)
             os.fsync(self.fd)
 
+    def remove_expected(self, name, expected):
+        """Remove an owned artifact only while its verified bytes still match."""
+        name = _filename(name)
+        descriptor = self.open_input(name)
+        try:
+            original = os.fstat(descriptor)
+            if self.read(name) != expected:
+                raise UnsafePath("Owned artifact changed before removal")
+            self.verify()
+            current = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+            if (_identity(current) != _identity(original) or current.st_mtime_ns != original.st_mtime_ns
+                    or current.st_size != original.st_size or current.st_mode != original.st_mode
+                    or current.st_uid != original.st_uid or current.st_gid != original.st_gid):
+                raise UnsafePath("Owned artifact was changed or replaced before removal")
+            os.unlink(name, dir_fd=self.fd)
+            os.fsync(self.fd)
+        finally:
+            os.close(descriptor)
+
 
 def stage_verified_tree(bundle, destination, name, *, max_file_bytes):
     """Materialize an already verified regular-file source tree privately."""
