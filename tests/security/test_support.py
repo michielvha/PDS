@@ -461,11 +461,35 @@ class ReleasePinTests(unittest.TestCase):
                          {(item.distribution, item.release) for item in targets})
         import re
         lock = (SECURITY_ROOT / "data/apt-packages.json").read_text()
+        keyring_pins = apt_packages.load_lock(SECURITY_ROOT / "data")["keyrings"]
         managers = json.loads((ROOT / "renovate.json5").read_text())["customManagers"]
         manager = next(manager for manager in managers if any("apt-packages" in pattern for pattern in manager["managerFilePatterns"]))
         pattern = re.sub(r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", manager["matchStrings"][0])
-        self.assertEqual({(item.registry, item.name, item.version) for item in targets},
+        expected = {(item.registry, item.name, item.version) for item in targets}
+        expected.update((item["registry"], item["name"], item["version"]) for item in keyring_pins)
+        self.assertEqual(expected,
                          {(match["registryUrl"], match["depName"], match["currentValue"]) for match in re.finditer(pattern, lock)})
+
+    def test_pinned_apt_keyring_is_verified_before_reading_package(self):
+        import apt_packages
+        from artifacts import TrustedDirectory
+        pin = next(pin for pin in apt_packages.load_pins() if pin.distribution == "ubuntu")
+        archive_name = "ubuntu-archive-keyring.gpg"
+        member = tarfile.TarInfo(f"./usr/share/keyrings/{archive_name}")
+        member.size = len(self.content)
+        package = io.BytesIO()
+        with tarfile.open(fileobj=package, mode="w") as archive:
+            archive.addfile(member, io.BytesIO(self.content))
+        self.assertEqual(self.content, apt_packages.keyring_bytes(package.getvalue(), archive_name))
+        with self.assertRaisesRegex(ValueError, "regular archive keyring"):
+            apt_packages.keyring_bytes(package.getvalue(), "different.gpg")
+        with TrustedDirectory(self.destination, private=True) as directory:
+            with patch.object(apt_packages, "urlopen") as download, patch.object(apt_packages, "native_command") as unpack:
+                download.return_value.__enter__.return_value.read.return_value = b"substituted package"
+                with self.assertRaisesRegex(ValueError, "pinned SHA-256"):
+                    apt_packages.stage_keyring(directory, pin)
+                unpack.assert_not_called()
+        self.assertEqual([], list(self.destination.iterdir()))
 
     def test_manifest_updater_discovers_every_release_identity(self):
         import re

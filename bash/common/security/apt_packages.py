@@ -54,12 +54,17 @@ class AptPackagePin:
         return f"{self.name}_{self.version}_{self.architecture}.deb"
 
 
-def load_pins(data_directory=None):
+def load_lock(data_directory=None):
     path = data_directory or Path(__file__).absolute().parent / "data"
     with TrustedDirectory(path) as directory:
         data = json.loads(directory.read("apt-packages.json"))
     if data.get("schema_version") != 1:
         raise ValueError("Unsupported APT package lock schema")
+    return data
+
+
+def load_pins(data_directory=None):
+    data = load_lock(data_directory)
     pins = [AptPackagePin(**record) for record in data["packages"]]
     identities = [(pin.distribution, pin.release, pin.name) for pin in pins]
     if len(identities) != len(set(identities)):
@@ -125,14 +130,46 @@ def verify_bytes(pin, content, metadata=None):
     return content
 
 
+def keyring_bytes(package_tar, filename):
+    """Read the single public archive keyring from a verified package."""
+    names = (f"./usr/share/keyrings/{filename}", f"usr/share/keyrings/{filename}")
+    with tarfile.open(fileobj=io.BytesIO(package_tar), mode="r:") as archive:
+        members = [member for member in archive if member.name in names]
+        if len(members) != 1 or not members[0].isfile() or not 0 < members[0].size <= 1024 * 1024:
+            raise ValueError("Pinned package does not contain one regular archive keyring")
+        with archive.extractfile(members[0]) as stream:
+            return stream.read()
+
+
+def stage_keyring(directory, pin):
+    url, _, _, keyring = SOURCES[(pin.distribution, pin.release)]
+    candidates = [record for record in load_lock()["keyrings"]
+                  if record["distribution"] == pin.distribution and pin.release in record["releases"]]
+    if len(candidates) != 1:
+        raise ValueError("Expected one exact distribution keyring pin")
+    record = candidates[0]
+    name = "ubuntu-keyring" if pin.distribution == "ubuntu" else "debian-archive-keyring"
+    version = record["version"]
+    if record["name"] != name or not re.fullmatch(r"[0-9][A-Za-z0-9.+~-]*", version) or not SHA256.fullmatch(record["sha256"]):
+        raise ValueError("Invalid archive keyring package pin")
+    filename = f"{name}_{version}_all.deb"
+    request = Request(f"{url}/pool/main/{name[0]}/{name}/{filename}", headers={"User-Agent": "PDS-security-compliance"})
+    with urlopen(request, timeout=60) as response:
+        content = response.read(1024 * 1024 + 1)
+    if len(content) > 1024 * 1024 or hashlib.sha256(content).hexdigest() != record["sha256"]:
+        raise ValueError("Archive keyring package differs from the independently pinned SHA-256")
+    directory.write_new(filename, content)
+    package_tar = native_command(["/usr/bin/dpkg-deb", "--fsys-tarfile", str(directory.path / filename)], binary=True)
+    directory.write_new(keyring, keyring_bytes(package_tar, keyring))
+    return directory.path / keyring
+
+
 def apt_environment(directory, pin):
-    """Build an isolated APT configuration with only the native archive keyring."""
-    url, suite, component, keyring = SOURCES[(pin.distribution, pin.release)]
-    keyring_path = Path("/usr/share/keyrings") / keyring
-    with TrustedDirectory(keyring_path.parent) as keys:
-        keys.read(keyring)
-    if any(character in str(directory.path) for character in ('"', '\\', '\n', '\r')):
+    """Build an isolated APT configuration with an independently pinned public keyring."""
+    url, suite, component, _ = SOURCES[(pin.distribution, pin.release)]
+    if any(character.isspace() or character in '"\\[],#' for character in str(directory.path)):
         raise ValueError("Unsupported APT metadata directory path")
+    keyring_path = stage_keyring(directory, pin)
     for name in ("empty", "lists", "cache", "archives"):
         with directory.create_run(name):
             pass

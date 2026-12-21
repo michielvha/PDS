@@ -91,5 +91,38 @@
       "architecture": "all",
       "sha256": ""
     }
+  ],
+  "keyrings": [
+    {
+      "distribution": "ubuntu",
+      "registry": "https://archive.ubuntu.com/ubuntu?suite=noble&components=main&binaryArch=amd64",
+      "name": "ubuntu-keyring",
+      "version": "2023.11.28.1",
+      "sha256": "36de43b15853ccae0028e9a767613770c704833f82586f28eb262f0311adb8a8",
+      "releases": [
+        "22.04",
+        "24.04"
+      ]
+    },
+    {
+      "distribution": "debian",
+      "registry": "https://deb.debian.org/debian?suite=bookworm&components=main&binaryArch=amd64",
+      "name": "debian-archive-keyring",
+      "version": "2023.3+deb12u2",
+      "sha256": "f699e2f88dca05212f2a452b58475f2993cb6993dfbafb1d0205a3291eb8b4b8",
+      "releases": [
+        "12"
+      ]
+    },
+    {
+      "distribution": "debian",
+      "registry": "https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64",
+      "name": "debian-archive-keyring",
+      "version": "2025.1",
+      "sha256": "9ea7778e443144ca490668737a8ab22dd3e748bb99e805e22ec055abeb3c7fac",
+      "releases": [
+        "13"
+      ]
+    }
   ]
 }
