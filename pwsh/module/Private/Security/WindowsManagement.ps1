@@ -59,17 +59,17 @@ function Get-PdsSecurityFirewallLocalEvidence {
     if ($local.Count -ne 3 -or @(($local.Name | Sort-Object -Unique)).Count -ne 3) {
         throw 'The local firewall profile inventory is ambiguous.'
     }
-    foreach ($profile in $active) {
-        $match = @($local | Where-Object Name -EQ $profile.name)
+    foreach ($firewallProfile in $active) {
+        $match = @($local | Where-Object Name -EQ $firewallProfile.name)
         if ($match.Count -ne 1 -or [string]$match[0].Enabled -notin @('True', 'False', 'NotConfigured')) {
             throw 'The local firewall policy value is ambiguous.'
         }
         $configured = if ([string]$match[0].Enabled -eq 'NotConfigured') { $null } else { [string]$match[0].Enabled -eq 'True' }
         [pscustomobject]@{
-            name      = $profile.name
-            effective = $profile.enabled
+            name      = $firewallProfile.name
+            effective = $firewallProfile.enabled
             local     = $configured
-            divergent = $null -ne $configured -and $configured -ne $profile.enabled
+            divergent = $null -ne $configured -and $configured -ne $firewallProfile.enabled
             # Identical local and effective values can still be controlled by
             # a higher-precedence policy. Report divergence independently.
             ownership = 'unknown'

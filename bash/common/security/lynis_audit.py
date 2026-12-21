@@ -10,9 +10,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from artifacts import TrustedDirectory
+from artifacts import TrustedDirectory, stage_verified_tree
 from dependencies import load_release_manifest
-from lynis_bundle import read_bundle, qualify_version, verify_bundle
+from lynis_bundle import MAX_TREE_BYTES, read_bundle, verify_bundle
 
 
 CORE_TEST_COUNT = 462
@@ -85,54 +85,99 @@ def parse_report(raw, inventory, version, exit_code):
             "rules": rules, "errors": sorted(set(errors))}
 
 
+PID_SOURCE_SHA256 = "3ca7f8727e7281bcb3771aedcc5ba5ebcc15b359d2eea5bd5c7aa0f9bc521b09"
+PID_BLOCK_SHA256 = "ad973a38dc45eae63469416a82775be242f696140155f0f5008a1d007b8a77a7"
+TEMP_SOURCE_SHA256 = "14c0d78a2374ee9638a223fefb7ca2b947f7e938d413b48106039f621de1a793"
+PID_START = b"    # Decide where to write our PID file."
+PID_END = b"#\n#################################################################################\n#\n# Check program parameters"
+TEMP_EXPRESSION = b"TEMP_FILE=$(mktemp /tmp/lynis.XXXXXXXXXX) || exit 1"
+
+
+def isolate_bundle(bundle, destination):
+    """Change only the exact pinned PID setup and temporary-file destination."""
+    if not re.fullmatch(r"/[A-Za-z0-9._/-]+", str(destination)):
+        raise ValueError("Unsupported Lynis private artifact path")
+    files = dict(bundle["files"])
+    launcher, executable = files[("lynis",)]
+    functions, functions_executable = files[("include", "functions")]
+    if (hashlib.sha256(launcher).hexdigest() != PID_SOURCE_SHA256 or hashlib.sha256(functions).hexdigest() != TEMP_SOURCE_SHA256
+            or launcher.count(PID_START) != 1 or launcher.count(PID_END) != 1 or functions.count(TEMP_EXPRESSION) != 1):
+        raise ValueError("The pinned Lynis run isolation source changed")
+    before, remainder = launcher.split(PID_START, 1)
+    original, after = remainder.split(PID_END, 1)
+    if hashlib.sha256(PID_START + original).hexdigest() != PID_BLOCK_SHA256:
+        raise ValueError("The pinned Lynis PID setup boundary changed")
+    pid_path = destination / "lynis.pid"
+    replacement = f'''    # PDS confines the scanner lock to its new private run directory.
+    MYHOMEDIR=$(echo ~ 2> /dev/null)
+    if [ -z "${{MYHOMEDIR}}" ]; then MYHOMEDIR="{destination}"; fi
+    PIDFILE="{pid_path}"
+    if [ -e "${{PIDFILE}}" ] || [ -L "${{PIDFILE}}" ]; then
+        echo "Private PDS scan PID file already exists"
+        exit 1
+    fi
+    OURPID=$(echo $$)
+    (umask 077; set -C; echo "${{OURPID}}" > "${{PIDFILE}}") || exit 1
+'''.encode()
+    launcher = before + replacement + PID_END + after
+    functions = functions.replace(TEMP_EXPRESSION, f'TEMP_FILE=$(mktemp "{destination}/lynis.XXXXXXXXXX") || exit 1'.encode())
+    files[("lynis",)] = (launcher, executable)
+    files[("include", "functions")] = (functions, functions_executable)
+    return {**bundle, "files": files}
+
+
 def audit(directory, destination, role):
-    # Lynis 3.1.7 uses /var/run/lynis.pid when elevated, with no isolated PID
-    # option. Refuse this mode until its run destinations have been qualified.
-    if os.geteuid() == 0:
-        raise ValueError("The pinned elevated Lynis mode cannot isolate its PID file")
     if role not in ("workstation", "server"):
         raise ValueError("Unsupported Lynis assessment role")
     pin = load_release_manifest().require_asset("lynis")
     bundle = read_bundle(pin, directory)
     inventory = core_inventory(bundle)
     tree = Path(directory).absolute() / "lynis"
-    qualify_version(directory)
-    with TrustedDirectory(tree, private=True) as trusted, TrustedDirectory(destination, private=True) as parent:
+    with TrustedDirectory(tree, private=True) as original, TrustedDirectory(destination, private=True) as parent:
+        verify_bundle(bundle, original.path)
         with parent.create_run("native") as native:
-            if not all(re.fullmatch(r"/[A-Za-z0-9._/-]+", str(path)) for path in (trusted.path, native.path)):
-                raise ValueError("Unsupported Lynis artifact path")
-            profile = (f"machine-role={role}\nrefresh-repositories=no\nskip-upgrade-test=yes\n"
-                       "skip-plugins=yes\nupload=no\n").encode()
-            native.write_new("pds.prf", profile)
-            verify_bundle(bundle, trusted.path)
-            arguments = ["/bin/sh", "./lynis", "audit", "system", "--usecwd", "--cronjob", "--no-colors", "--no-plugins",
-                         "--log-file", str(native.path / "lynis.log"), "--report-file", str(native.path / "lynis-report.dat"),
-                         "--profile", str(native.path / "pds.prf")]
-            environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "HOME": str(native.path), "TMPDIR": str(native.path)}
-            try:
-                result = subprocess.run(arguments, cwd=trusted.path, env=environment, capture_output=True,
-                                        timeout=360, check=False, umask=0o077)
-                code, stdout, stderr = result.returncode, result.stdout, result.stderr
-            except subprocess.TimeoutExpired as error:
-                code, stdout, stderr = 124, error.stdout or b"", error.stderr or b""
-            native.write_new("stdout.txt", stdout)
-            native.write_new("stderr.txt", stderr)
-            try:
-                raw = native.read("lynis-report.dat", max_bytes=MAX_REPORT_BYTES)
-            except FileNotFoundError:
-                raw = b""
-            report = parse_report(raw, inventory, pin.release, code)
-            try:
-                log = native.read("lynis.log", max_bytes=MAX_REPORT_BYTES)
-                report["log_sha256"] = hashlib.sha256(log).hexdigest()
-            except FileNotFoundError:
-                report["log_sha256"] = None
-                report["errors"].append("missing_native_log")
-                report["coverage"] = "unavailable"
-            native.write_new("normalized.json", json.dumps(report, indent=2).encode())
-            verify_bundle(bundle, trusted.path)
-            native.verify()
-            return report
+            isolated = isolate_bundle(bundle, native.path)
+            with stage_verified_tree(isolated, parent.path, "execution", max_file_bytes=MAX_TREE_BYTES) as trusted:
+                profile = (f"machine-role={role}\nrefresh-repositories=no\nskip-upgrade-test=yes\n"
+                           "skip-plugins=yes\nupload=no\n").encode()
+                native.write_new("pds.prf", profile)
+                verify_bundle(isolated, trusted.path)
+                environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "HOME": str(native.path), "TMPDIR": str(native.path)}
+                version = subprocess.run(["/bin/sh", "./lynis", "--usecwd", "--version"], cwd=trusted.path, env=environment,
+                                         capture_output=True, timeout=30, check=False, umask=0o077)
+                if version.returncode or version.stdout.decode("ascii").strip() != pin.release:
+                    raise ValueError("The isolated pinned Lynis version is not qualified")
+                arguments = ["/bin/sh", "./lynis", "audit", "system", "--usecwd", "--cronjob", "--no-colors", "--no-plugins",
+                             "--log-file", str(native.path / "lynis.log"), "--report-file", str(native.path / "lynis-report.dat"),
+                             "--profile", str(native.path / "pds.prf")]
+                try:
+                    result = subprocess.run(arguments, cwd=trusted.path, env=environment, capture_output=True,
+                                            timeout=360, check=False, umask=0o077)
+                    code, stdout, stderr = result.returncode, result.stdout, result.stderr
+                except subprocess.TimeoutExpired as error:
+                    code, stdout, stderr = 124, error.stdout or b"", error.stderr or b""
+                native.write_new("stdout.txt", stdout)
+                native.write_new("stderr.txt", stderr)
+                try:
+                    raw = native.read("lynis-report.dat", max_bytes=MAX_REPORT_BYTES)
+                except FileNotFoundError:
+                    raw = b""
+                report = parse_report(raw, inventory, pin.release, code)
+                try:
+                    log = native.read("lynis.log", max_bytes=MAX_REPORT_BYTES)
+                    report["log_sha256"] = hashlib.sha256(log).hexdigest()
+                except FileNotFoundError:
+                    report["log_sha256"] = None
+                    report["errors"].append("missing_native_log")
+                    report["coverage"] = "unavailable"
+                report["isolation"] = {"source_sha256": pin.sha256, "launcher_sha256": hashlib.sha256(isolated["files"][("lynis",)][0]).hexdigest(),
+                                       "functions_sha256": hashlib.sha256(isolated["files"][("include", "functions")][0]).hexdigest(),
+                                       "elevated": os.geteuid() == 0}
+                native.write_new("normalized.json", json.dumps(report, indent=2).encode())
+                verify_bundle(isolated, trusted.path)
+                verify_bundle(bundle, original.path)
+                native.verify()
+                return report
 
 
 def main():

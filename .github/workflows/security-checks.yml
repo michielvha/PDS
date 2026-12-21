@@ -208,7 +208,44 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
           python3 -B -m unittest discover -s tests/security -p test_report_storage.py -v
           python3 -B -m unittest discover -s tests/security -p test_macos_management.py -v
+          python3 -B -m unittest discover -s tests/security -p test_lynis_isolation.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
+
+  unix-elevated-lynis:
+    name: Elevated Lynis isolation (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04, macos-26, macos-26-intel, xcode-27]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the native release and provision the exact read-only scanner
+        shell: bash
+        run: |
+          source_dir="$(mktemp -d "$RUNNER_TEMP/pds-lynis-elevated.XXXXXX")"
+          source_dir="$(cd "$source_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$source_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$source_dir"
+          if [[ "$(uname -s)" == Darwin ]]; then
+            native_dir="$(sudo mktemp -d /private/tmp/pds-lynis-native.XXXXXX)"
+          else
+            native_dir="$(sudo mktemp -d /tmp/pds-lynis-native.XXXXXX)"
+          fi
+          sudo mkdir -m 0700 "$native_dir/offline" "$native_dir/tools" "$native_dir/output"
+          sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
+          for file in artifacts.py dependencies.py lynis_bundle.py lynis_audit.py native_controls.py; do
+            sudo install -m 0644 "bash/common/security/$file" "$native_dir/bash/common/security/$file"
+          done
+          sudo install -m 0644 bash/common/security/data/source-lock.json bash/common/security/data/controls.json "$native_dir/bash/common/security/data/"
+          sudo install -m 0644 tests/security/test_lynis_isolation.py "$native_dir/tests/security/"
+          sudo install -m 0600 "$source_dir"/lynis-*.tar.gz "$native_dir/offline/"
+          sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/lynis_bundle.py" stage "$native_dir/tools" --offline "$native_dir/offline"
+          sudo env PDS_SECURITY_NATIVE_LYNIS_ELEVATED=1 PDS_LYNIS_ELEVATED_FIXTURE="$native_dir" \
+            /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_lynis_isolation.py -v
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})

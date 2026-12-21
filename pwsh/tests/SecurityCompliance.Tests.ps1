@@ -709,13 +709,13 @@ Describe 'PDS independent Windows policy ownership evidence' {
         $management.ownership | Should -Be 'unknown'
         $firewall = @(Get-PdsSecurityFirewallLocalEvidence)
         $firewall.Count | Should -Be 3
-        foreach ($profile in $firewall) {
-            $effective = Get-NetFirewallProfile -PolicyStore ActiveStore -Name $profile.name -ErrorAction Stop
-            $local = Get-NetFirewallProfile -PolicyStore PersistentStore -Name $profile.name -ErrorAction Stop
-            $profile.effective | Should -Be ([string]$effective.Enabled -eq 'True')
-            if ([string]$local.Enabled -eq 'NotConfigured') { $profile.local | Should -BeNullOrEmpty }
-            else { $profile.local | Should -Be ([string]$local.Enabled -eq 'True') }
-            $profile.ownership | Should -Be 'unknown'
+        foreach ($firewallProfile in $firewall) {
+            $effective = Get-NetFirewallProfile -PolicyStore ActiveStore -Name $firewallProfile.name -ErrorAction Stop
+            $local = Get-NetFirewallProfile -PolicyStore PersistentStore -Name $firewallProfile.name -ErrorAction Stop
+            $firewallProfile.effective | Should -Be ([string]$effective.Enabled -eq 'True')
+            if ([string]$local.Enabled -eq 'NotConfigured') { $firewallProfile.local | Should -BeNullOrEmpty }
+            else { $firewallProfile.local | Should -Be ([string]$local.Enabled -eq 'True') }
+            $firewallProfile.ownership | Should -Be 'unknown'
         }
     }
 }

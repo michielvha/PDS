@@ -25,7 +25,7 @@
 - Acquire exact OpenSCAP APT packages using isolated authenticated repository metadata, independently pinned distribution public keyrings, and verified package and executable identities.
 - Check an installed OpenSCAP executable and native package identity against the locked checksum and version before validating release-matched data streams and profiles.
 - Preserve private native OpenSCAP assessment evidence and reconcile XCCDF results with the complete original rule inventory, including excluded and incomplete checks.
-- Collect isolated Lynis core-test execution and advisory evidence without inferring passing checks from the absence of warnings.
+- Collect isolated Lynis core-test execution and advisory evidence without inferring passing checks from the absence of warnings. Confine the pinned scanner PID and temporary files to each private audit run.
 - Reconcile verified source-rule inventories with the selected PDS policy and preserve native findings when evaluating approved exceptions.
 - Compare assessment reports across matching host, policy, content, principal and coverage identities, distinguishing assessment drift from comparison boundaries.
 - Seal private Unix and Windows assessment evidence with a complete file digest manifest and verify the referenced bytes before comparing completed reports.
