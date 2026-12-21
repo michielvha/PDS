@@ -95,6 +95,9 @@ jobs:
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-openscap-packages.XXXXXX")"
           fixture_dir="$(cd "$fixture_dir" && pwd -P)"
           /usr/bin/python3 -E -s -B bash/common/security/apt_packages.py "$fixture_dir"
+          offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-openscap-offline.XXXXXX")"
+          offline_dir="$(cd "$offline_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/apt_packages.py "$offline_dir" --offline "$fixture_dir"
       - name: Run read-only policy and disposable artifact fixtures
         shell: bash
         run: |

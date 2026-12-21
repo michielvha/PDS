@@ -36,6 +36,7 @@ class AptPackagePin:
     version: str
     architecture: str
     sha256: str
+    executable_sha256: str = ""
 
     def __post_init__(self):
         source = SOURCES.get((self.distribution, self.release))
@@ -48,6 +49,8 @@ class AptPackagePin:
             raise ValueError("Invalid exact package version")
         if self.sha256 and not SHA256.fullmatch(self.sha256):
             raise ValueError("Invalid distribution package checksum")
+        if self.executable_sha256 and not SHA256.fullmatch(self.executable_sha256):
+            raise ValueError("Invalid package executable checksum")
 
     @property
     def filename(self):
@@ -257,6 +260,8 @@ def inspect_packages(directory_path, pins, identities):
                         raise ValueError("Pinned package does not contain one regular OpenSCAP executable")
                     with archive.extractfile(members[0]) as stream:
                         identity["executable_sha256"] = hashlib.sha256(stream.read()).hexdigest()
+                    if pin.executable_sha256 and identity["executable_sha256"] != pin.executable_sha256:
+                        raise ValueError("OpenSCAP executable differs from the independently pinned SHA-256")
             directory.verify()
     return identities
 
