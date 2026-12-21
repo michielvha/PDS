@@ -812,6 +812,50 @@ Describe 'PDS verified Microsoft local policy tool identity' {
     }
 }
 
+Describe 'PDS native local policy backup evidence' {
+    It 'exports a signed local policy backup into private storage without changing independent control readings' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
+        $source = Join-Path (Get-PdsSecurityDataDirectory) 'windows-tool-lock.json'
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-export-data'
+            $tool = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-export-tool'
+            $output = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-export-output'
+            try {
+                Write-PdsSecurityArtifact -Directory $data -Name 'windows-tool-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+                $script:SecurityLgpoExportData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecurityLgpoExportData }
+                $null = Save-PdsSecurityLgpoTool -Destination $tool -Confirm:$false
+                $before = Get-PdsSecurityWindowsControlEvidence
+                $before.native.process_creation.flags | Should -Not -BeNullOrEmpty
+                $before.native.firewall.Count | Should -Be 3
+                Export-PdsSecurityLocalPolicyEvidence -Source $tool -Destination $output -WhatIf
+                @(Get-ChildItem -LiteralPath $output.Path -Force).Count | Should -Be 0
+                $result = Export-PdsSecurityLocalPolicyEvidence -Source $tool -Destination $output -Confirm:$false
+                $result.tool.status | Should -Be 'Valid'
+                $result.ownership | Should -Be 'unknown'
+                $result.artifacts.Count | Should -BeGreaterThan 0
+                $result.artifacts.path | Where-Object { $_ -match '/Backup\.xml$' } | Should -Not -BeNullOrEmpty
+                $backup = Open-PdsSecurityDirectory -Path (Join-Path $output.Path 'backup') -Private
+                try {
+                    $inventory = @(Get-PdsSecurityLocalPolicyBackupInventory -Directory $backup)
+                    ($inventory | ConvertTo-Json -Compress) | Should -BeExactly ($result.artifacts | ConvertTo-Json -Compress)
+                }
+                finally { Close-PdsSecurityDirectory -Directory $backup }
+                { Export-PdsSecurityLocalPolicyEvidence -Source $tool -Destination $output -Confirm:$false } | Should -Throw
+                $after = Get-PdsSecurityWindowsControlEvidence
+                ($after.native | ConvertTo-Json -Depth 10 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 10 -Compress)
+                Write-Information "Verified private native local policy export with $($result.artifacts.Count) independently hashed files." -InformationAction Continue
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $output
+                Close-PdsSecurityDirectory -Directory $tool
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+}
+
 Describe 'PDS Windows approved native transaction journal' {
     BeforeAll {
         function Get-TransactionFixtureAction {

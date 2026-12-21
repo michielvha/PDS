@@ -123,3 +123,107 @@ function Save-PdsSecurityLgpoTool {
     Write-PdsSecurityArtifact -Directory $Destination -Name 'LGPO.exe' -Content $executable
     Get-PdsSecurityLgpoIdentity -Directory $Destination
 }
+
+function Get-PdsSecurityLocalPolicyBackupInventory {
+    param ([Parameter(Mandatory)][psobject]$Directory)
+
+    if (-not $Directory.Private) { throw 'Private local policy backup storage is required.' }
+    $pending = [Collections.Generic.Stack[object]]::new()
+    $pending.Push([pscustomobject]@{ path = $Directory.Path; relative = ''; depth = 0 })
+    $inventory = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::Ordinal)
+    $entries = 0
+    while ($pending.Count -gt 0) {
+        Assert-PdsSecurityDirectoryCurrent -Directory $Directory
+        $next = $pending.Pop()
+        $current = Open-PdsSecurityDirectory -Path $next.path -Private -AdministratorOnly:$Directory.AdministratorOnly
+        try {
+            foreach ($item in Get-ChildItem -LiteralPath $current.Path -Force -ErrorAction Stop) {
+                $entries++
+                if ($entries -gt 8192 -or $next.depth -ge 24) { throw 'Local policy backup inventory exceeds its limit.' }
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse points are not local policy backup artifacts.' }
+                # Native GPO exports include GUID directories and directory names with spaces.
+                if ($item.Name -cnotmatch '^[A-Za-z0-9{}][A-Za-z0-9{} ._-]{0,254}$' -or $item.Name.EndsWith('.')) {
+                    throw 'Unexpected local policy backup entry name.'
+                }
+                $relative = if ($next.relative) { "$($next.relative)/$($item.Name)" } else { $item.Name }
+                if ($item.PSIsContainer) {
+                    $pending.Push([pscustomobject]@{ path = $item.FullName; relative = $relative; depth = $next.depth + 1 })
+                }
+                else {
+                    $raw = Read-PdsSecurityArtifact -Directory $current -Name $item.Name -MaxBytes 64MB
+                    $inventory.Add($relative, (Get-PdsSecurityByteDigest -Content $raw))
+                }
+            }
+            Assert-PdsSecurityDirectoryCurrent -Directory $current
+        }
+        finally { Close-PdsSecurityDirectory -Directory $current }
+    }
+    Assert-PdsSecurityDirectoryCurrent -Directory $Directory
+    foreach ($entry in $inventory.GetEnumerator()) {
+        [pscustomobject]@{ path = $entry.Key; sha256 = $entry.Value }
+    }
+}
+
+function Export-PdsSecurityLocalPolicyEvidence {
+    [CmdletBinding(SupportsShouldProcess)]
+    param (
+        [Parameter(Mandatory)][psobject]$Source,
+        [Parameter(Mandatory)][psobject]$Destination
+    )
+
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Local policy export requires elevation.' }
+    if (-not $Source.Private -or -not $Destination.Private) { throw 'Local policy export requires private source and destination storage.' }
+    Assert-PdsSecurityDirectoryCurrent -Directory $Destination
+    if (@(Get-ChildItem -LiteralPath $Destination.Path -Force -ErrorAction Stop).Count) { throw 'Local policy export requires an unused destination.' }
+    if (-not $PSCmdlet.ShouldProcess($Destination.Path, 'Export a private local policy backup')) { return }
+    $executable = Join-Path $Source.Path 'LGPO.exe'
+    $handle = [Pds.Security.NativePath]::OpenInput($executable, $false)
+    $backup = $null
+    $scratch = $null
+    $process = $null
+    try {
+        $identity = Get-PdsSecurityLgpoIdentity -Directory $Source
+        $backup = New-PdsSecurityRunDirectory -Directory $Destination -Name 'backup' -Confirm:$false
+        $scratch = New-PdsSecurityRunDirectory -Directory $Destination -Name 'scratch' -Confirm:$false
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $executable
+        $start.Arguments = '/b "' + $backup.Path + '" /n "PDS local policy evidence"'
+        $start.WorkingDirectory = $scratch.Path
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $start.EnvironmentVariables['PATH'] = [Environment]::GetFolderPath('System')
+        $start.EnvironmentVariables['TEMP'] = $scratch.Path
+        $start.EnvironmentVariables['TMP'] = $scratch.Path
+        Assert-PdsSecurityDirectoryCurrent -Directory $backup
+        $process = [Diagnostics.Process]::Start($start)
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $completed = $process.WaitForExit(120000)
+        if (-not $completed) {
+            $process.Kill()
+            $process.WaitForExit()
+        }
+        Write-PdsSecurityArtifact -Directory $Destination -Name 'stdout.txt' -Content ([Text.Encoding]::UTF8.GetBytes($stdout.GetAwaiter().GetResult()))
+        Write-PdsSecurityArtifact -Directory $Destination -Name 'stderr.txt' -Content ([Text.Encoding]::UTF8.GetBytes($stderr.GetAwaiter().GetResult()))
+        if (-not $completed -or $process.ExitCode -ne 0) { throw 'Verified local policy export did not complete successfully.' }
+        $inventory = @(Get-PdsSecurityLocalPolicyBackupInventory -Directory $backup)
+        if (-not $inventory.Count) { throw 'The verified local policy export returned no backup artifacts.' }
+        $result = [pscustomobject]@{
+            schema_version = 1
+            tool           = $identity
+            artifacts      = $inventory
+            ownership      = 'unknown'
+        }
+        Write-PdsSecurityArtifact -Directory $Destination -Name 'backup-manifest.json' -Content ([Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 10 -Compress)))
+        $result
+    }
+    finally {
+        if ($process) { $process.Dispose() }
+        if ($scratch) { Close-PdsSecurityDirectory -Directory $scratch }
+        if ($backup) { Close-PdsSecurityDirectory -Directory $backup }
+        $handle.Dispose()
+    }
+}

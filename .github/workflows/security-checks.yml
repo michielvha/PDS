@@ -318,6 +318,8 @@ jobs:
 
   windows-native:
     name: Windows security fixtures (${{ matrix.runner }})
+    env:
+      PDS_SECURITY_NATIVE_LOCAL_POLICY: '1'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
