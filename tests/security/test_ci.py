@@ -28,6 +28,7 @@ class SecurityWorkflowTests(unittest.TestCase):
         runtime = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Qualify installed OpenSCAP and matched content")
         self.assertIn("PDS_SCAP_PACKAGE_DIRECTORY", runtime["run"])
         self.assertIn("scap_runtime.py", runtime["run"])
+        self.assertIn("--audit-role server", runtime["run"])
         self.assertEqual("matrix.system == 'Linux'", runtime["if"])
         debian = workflow["jobs"]["debian-package-identities"]
         self.assertEqual({"12", "13"}, {case["release"] for case in debian["strategy"]["matrix"]["include"]})

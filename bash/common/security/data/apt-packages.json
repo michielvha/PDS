@@ -74,7 +74,8 @@
       "name": "openscap-scanner",
       "version": "1.4.2+dfsg-1",
       "architecture": "amd64",
-      "sha256": "2f73a3bb0ff60e64b05bf0ed014871b247f884c8b6131cc39d5f05e38028a6c6"
+      "sha256": "2f73a3bb0ff60e64b05bf0ed014871b247f884c8b6131cc39d5f05e38028a6c6",
+      "executable_sha256": "42ade4eb0a520bbe7440cb824c366976f38369d40b02841755bd151a7853661b"
     },
     {
       "distribution": "debian",
@@ -83,7 +84,7 @@
       "name": "libopenscap33",
       "version": "1.4.2+dfsg-1",
       "architecture": "amd64",
-      "sha256": ""
+      "sha256": "afd58062e7e6ebf229ce74c376208ef1a333bdc862e15fa33dc069c637146fa7"
     },
     {
       "distribution": "debian",
@@ -92,7 +93,7 @@
       "name": "openscap-common",
       "version": "1.4.2+dfsg-1",
       "architecture": "all",
-      "sha256": ""
+      "sha256": "733c77a7316a51f3185f09c08f1c22d6504892637bea42806acbf552ec82f2e4"
     }
   ],
   "keyrings": [

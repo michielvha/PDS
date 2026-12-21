@@ -2,7 +2,9 @@
 
 import copy
 import json
+import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -15,6 +17,72 @@ NOW = "2026-12-19T10:00:00Z"
 HOST = {"id": "test-host", "family": "linux", "release": "24.04", "architecture": "amd64", "role": "workstation", "distribution": "ubuntu"}
 SCOPE = {"kind": "machine", "principal": None, "privilege": "elevated"}
 POLICY = {"id": "workstation", "revision": "1", "digest": DIGEST}
+
+
+class ScapResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(DATA.parent))
+        cls.addClassCleanup(sys.path.remove, str(DATA.parent))
+
+    def native_results(self, rules, *, profile="profile", benchmark="benchmark", finished=True):
+        from scap_content import XCCDF
+        root = ET.Element(XCCDF + "Benchmark", {"id": benchmark})
+        timestamps = {"start-time": NOW, "end-time": NOW} if finished else {"start-time": NOW}
+        result = ET.SubElement(root, XCCDF + "TestResult", timestamps)
+        ET.SubElement(result, XCCDF + "profile", {"idref": profile})
+        for rule_id, status in rules:
+            record = ET.SubElement(result, XCCDF + "rule-result", {"idref": rule_id})
+            ET.SubElement(record, XCCDF + "result").text = status
+        return ET.tostring(root, encoding="utf-8")
+
+    def inventory(self, rule_ids):
+        return {"sha256": DIGEST, "benchmark_id": "benchmark", "profile_id": "profile", "rules": rule_ids}
+
+    def test_scap_results_preserve_every_native_outcome_and_unselected_rule(self):
+        from scap_results import parse_results
+        results = [("one", "pass"), ("two", "fail"), ("three", "notapplicable"), ("four", "notselected"),
+                   ("five", "notchecked"), ("six", "informational"), ("seven", "error"), ("eight", "unknown")]
+        raw = self.native_results(results)
+        report = parse_results(raw, self.inventory([item[0] for item in results]), 2, elevated=True)
+        self.assertEqual("partial", report["coverage"])
+        self.assertEqual("incomplete", report["outcome"])
+        self.assertEqual(["pass", "fail", "not_applicable", "not_checked", "not_checked", "not_checked", "error", "error"],
+                         [rule["assessment"] for rule in report["rules"]])
+        self.assertEqual([True, True, True, False, True, True, True, True], [rule["selected"] for rule in report["rules"]])
+        self.assertEqual([item[1] for item in results], [rule["native_result"] for rule in report["rules"]])
+
+    def test_scap_complete_profile_verdict_respects_native_exit_and_privilege(self):
+        from scap_results import parse_results
+        inventory = self.inventory(["one", "two", "three"])
+        failed = self.native_results([("one", "pass"), ("two", "fail"), ("three", "notselected")])
+        passed = self.native_results([("one", "pass"), ("two", "notapplicable"), ("three", "notselected")])
+        for raw, code, expected in ((failed, 2, "unsatisfied"), (passed, 0, "satisfied")):
+            with self.subTest(expected=expected):
+                result = parse_results(raw, inventory, code, elevated=True)
+                self.assertEqual(("complete", expected), (result["coverage"], result["outcome"]))
+                restricted = parse_results(raw, inventory, code, elevated=False)
+                self.assertEqual(("partial", "incomplete"), (restricted["coverage"], restricted["outcome"]))
+                self.assertIn("insufficient_privilege", restricted["errors"])
+        self.assertIn("inconsistent_engine_status", parse_results(failed, inventory, 0, elevated=True)["errors"])
+        self.assertIn("engine_failure", parse_results(passed, inventory, 1, elevated=True)["errors"])
+
+    def test_scap_missing_duplicate_unknown_and_interrupted_results_are_incomplete(self):
+        from scap_results import parse_results
+        inventory = self.inventory(["one", "two", "three", "four"])
+        raw = self.native_results([("one", "pass"), ("two", "pass"), ("two", "fail"), ("four", "fixed"), ("unrecognized", "pass")], finished=False)
+        result = parse_results(raw, inventory, 2, elevated=True)
+        self.assertEqual("incomplete", result["outcome"])
+        self.assertEqual(["pass", "error", "not_checked", "error"], [rule["assessment"] for rule in result["rules"]])
+        self.assertEqual({"duplicate_rule_result", "missing_rule_result", "invalid_rule_result", "unexpected_rule_result", "unfinished_test_result"}, set(result["errors"]))
+        for raw, error in ((b"", "missing_or_oversized_results"), (b"<broken", "malformed_results"),
+                           (self.native_results([], profile="wrong"), "unexpected_profile"),
+                           (self.native_results([], benchmark="wrong"), "unexpected_benchmark")):
+            with self.subTest(error=error):
+                result = parse_results(raw, inventory, 1, elevated=True)
+                self.assertEqual("unavailable", result["coverage"])
+                self.assertEqual([error], result["errors"])
+                self.assertTrue(all(rule["assessment"] == "not_checked" for rule in result["rules"]))
 
 
 class ContractTests(unittest.TestCase):

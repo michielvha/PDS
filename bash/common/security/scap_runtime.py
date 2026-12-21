@@ -8,12 +8,15 @@ import platform
 import re
 import subprocess
 import sys
+from collections import Counter
+from contextlib import contextmanager
 
 from artifacts import TrustedDirectory
 from apt_packages import load_pins, native_command
 from dependencies import load_release_manifest, stage_release_asset
 from profile_discovery import discover_profiles
 from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastream
+from scap_results import parse_results
 
 
 def installed_scanner_pin(pins):
@@ -29,14 +32,9 @@ def installed_scanner_pin(pins):
     return scanner_pins[0]
 
 
-def inspect_runtime(pins, content_directory, content_profiles):
-    """Verify native payload and profile identity without running an assessment."""
-    pin = installed_scanner_pin(pins)
-    filename = content_profiles[0]["archive_member"].rsplit("/", 1)[-1]
-    with TrustedDirectory(content_directory, private=True) as content, TrustedDirectory("/usr/bin") as tools:
-        datastream = content.read(filename, max_bytes=MAX_DATASTREAM_BYTES)
-        inventories = [inspect_datastream(datastream, profile) for profile in content_profiles]
-        expected_profiles = {inventory["profile_id"] for inventory in inventories}
+@contextmanager
+def verified_scanner(pin):
+    with TrustedDirectory("/usr/bin") as tools:
         descriptor = tools.open_input("oscap")
         try:
             before = os.fstat(descriptor)
@@ -48,36 +46,81 @@ def inspect_runtime(pins, content_directory, content_profiles):
             if len(executable) > 16 * 1024 * 1024 or hashlib.sha256(executable).hexdigest() != pin.executable_sha256:
                 raise ValueError("Installed OpenSCAP executable differs from the pinned SHA-256")
             tools.verify()
-            environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
-            scanner = f"/proc/self/fd/{descriptor}"
-            path = str(content.path / filename)
-            queries = (["--version"], ["ds", "sds-validate", path], ["info", path])
-            output = []
-            for arguments in queries:
-                content.verify()
-                result = subprocess.run([scanner, *arguments], pass_fds=(descriptor,), env=environment,
-                                        capture_output=True, text=True, timeout=180, check=False)
-                if result.returncode:
-                    raise ValueError(f"OpenSCAP {arguments[0]} failed (exit {result.returncode}): {result.stderr.strip()[-500:]}")
-                output.append(result.stdout)
-            version = re.match(r"OpenSCAP command line tool \(oscap\) ([0-9.]+)", output[0])
-            if not version or version.group(1) != re.split(r"[-+]", pin.version, maxsplit=1)[0]:
-                raise ValueError("OpenSCAP reported an unexpected native tool version")
-            actual_profiles = set(re.findall(r"^\s*Id:\s*(xccdf_\S+)$", output[2], re.MULTILINE))
-            if not expected_profiles <= actual_profiles:
-                raise ValueError("OpenSCAP could not identify every pinned native role profile")
-            content.verify()
+            yield descriptor
             tools.verify()
-            return {"version": version.group(1), "executable_sha256": pin.executable_sha256,
-                    "content_sha256": inventories[0]["sha256"], "profiles": sorted(expected_profiles)}
         finally:
             os.close(descriptor)
+
+
+def native_scanner_command(descriptor, arguments, *, timeout=180, cwd=None):
+    environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
+    if cwd is not None:
+        environment.update(HOME=str(cwd), TMPDIR=str(cwd))
+    return subprocess.run([f"/proc/self/fd/{descriptor}", *arguments], pass_fds=(descriptor,), env=environment,
+                          cwd=cwd, capture_output=True, timeout=timeout, check=False, umask=0o077)
+
+
+def inspect_runtime(pins, content_directory, content_profiles):
+    """Verify native payload and profile identity without running an assessment."""
+    pin = installed_scanner_pin(pins)
+    filename = content_profiles[0]["archive_member"].rsplit("/", 1)[-1]
+    with TrustedDirectory(content_directory, private=True) as content, verified_scanner(pin) as descriptor:
+        datastream = content.read(filename, max_bytes=MAX_DATASTREAM_BYTES)
+        inventories = [inspect_datastream(datastream, profile) for profile in content_profiles]
+        expected_profiles = {inventory["profile_id"] for inventory in inventories}
+        path = str(content.path / filename)
+        queries = (["--version"], ["ds", "sds-validate", path], ["info", path])
+        output = []
+        for arguments in queries:
+            content.verify()
+            result = native_scanner_command(descriptor, arguments)
+            if result.returncode:
+                raise ValueError(f"OpenSCAP {arguments[0]} failed (exit {result.returncode}): {result.stderr.decode(errors='replace').strip()[-500:]}")
+            output.append(result.stdout.decode(errors="replace"))
+        version = re.match(r"OpenSCAP command line tool \(oscap\) ([0-9.]+)", output[0])
+        if not version or version.group(1) != re.split(r"[-+]", pin.version, maxsplit=1)[0]:
+            raise ValueError("OpenSCAP reported an unexpected native tool version")
+        actual_profiles = set(re.findall(r"^\s*Id:\s*(xccdf_\S+)$", output[2], re.MULTILINE))
+        if not expected_profiles <= actual_profiles:
+            raise ValueError("OpenSCAP could not identify every pinned native role profile")
+        content.verify()
+        return {"version": version.group(1), "executable_sha256": pin.executable_sha256,
+                "content_sha256": inventories[0]["sha256"], "profiles": sorted(expected_profiles)}
+
+
+def audit_native_profile(pins, content_directory, content_profile, destination):
+    """Evaluate one verified local profile and preserve its isolated native evidence."""
+    pin = installed_scanner_pin(pins)
+    filename = content_profile["archive_member"].rsplit("/", 1)[-1]
+    with TrustedDirectory(content_directory, private=True) as content, verified_scanner(pin) as descriptor:
+        datastream = content.read(filename, max_bytes=MAX_DATASTREAM_BYTES)
+        inventory = inspect_datastream(datastream, content_profile)
+        with TrustedDirectory(destination, private=True) as directory, directory.create_run("native") as native:
+            arguments = ["xccdf", "eval", "--profile", inventory["profile_id"], "--results", str(native.path / "result.xml"),
+                         str(content.path / filename)]
+            try:
+                result = native_scanner_command(descriptor, arguments, timeout=360, cwd=native.path)
+                code, stdout, stderr = result.returncode, result.stdout, result.stderr
+            except subprocess.TimeoutExpired as error:
+                code, stdout, stderr = 124, error.stdout or b"", error.stderr or b""
+            native.write_new("stdout.txt", stdout)
+            native.write_new("stderr.txt", stderr)
+            try:
+                raw = native.read("result.xml", max_bytes=MAX_DATASTREAM_BYTES)
+            except FileNotFoundError:
+                raw = b""
+            normalized = parse_results(raw, inventory, code, elevated=os.geteuid() == 0)
+            native.write_new("normalized.json", json.dumps(normalized, indent=2).encode())
+            content.verify()
+            native.verify()
+            return normalized
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination")
     parser.add_argument("--offline")
+    parser.add_argument("--audit-role", choices=("workstation", "server"))
     options = parser.parse_args()
     try:
         if platform.system() != "Linux" or platform.machine() != "x86_64":
@@ -88,8 +131,9 @@ def main():
         pins = [pin for pin in load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
         installed_scanner_pin(pins)
         profiles = discover_profiles(host)
-        content_profiles = [provider["native_content"] for profile in profiles for provider in profile["providers"]
-                            if provider["id"] == "openscap"]
+        profile_by_role = {profile["role"]: provider["native_content"] for profile in profiles for provider in profile["providers"]
+                           if provider["id"] == "openscap"}
+        content_profiles = list(profile_by_role.values())
         if not content_profiles or any(profile["availability"] != "candidate" for profile in content_profiles):
             raise ValueError("No pinned native content for this distribution")
         manifest = load_release_manifest()
@@ -99,6 +143,14 @@ def main():
                 stage_release_asset(pin, archive.path, offline=options.offline)
                 stage_datastream(pin, content_profiles[0], archive.path, content.path)
                 print(json.dumps(inspect_runtime(pins, content.path, content_profiles), indent=2))
+                if options.audit_role:
+                    result = audit_native_profile(pins, content.path, profile_by_role[options.audit_role], destination.path)
+                    summary = {"profile": result["profile"], "coverage": result["coverage"], "outcome": result["outcome"],
+                               "exit_code": result["exit_code"], "errors": result["errors"],
+                               "source_rule_count": len(result["rules"]), "assessment_counts": Counter(rule["assessment"] for rule in result["rules"])}
+                    print(json.dumps(summary, indent=2))
+                    if result["coverage"] == "unavailable" or set(result["errors"]) - {"insufficient_privilege"}:
+                        return 3
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"PDS security OpenSCAP: {error}", file=sys.stderr)

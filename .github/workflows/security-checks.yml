@@ -107,7 +107,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends "$PDS_SCAP_PACKAGE_DIRECTORY"/*.deb
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-openscap-runtime.XXXXXX")"
           fixture_dir="$(cd "$fixture_dir" && pwd -P)"
-          /usr/bin/python3 -E -s -B bash/common/security/scap_runtime.py "$fixture_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/scap_runtime.py "$fixture_dir" --audit-role server
       - name: Run read-only policy and disposable artifact fixtures
         shell: bash
         run: |
@@ -150,19 +150,15 @@ jobs:
                 fixture_dir="/home/pdsfixture/scap-packages"
                 mkdir -m 700 "$fixture_dir"
                 /usr/bin/python3 -E -s -B /home/pdsfixture/security/apt_packages.py "$fixture_dir"
-                if [[ "$EXPECTED_RELEASE" == 12 ]]; then
-                  offline_dir="/home/pdsfixture/scap-offline"
-                  mkdir -m 700 "$offline_dir"
-                  /usr/bin/python3 -E -s -B /home/pdsfixture/security/apt_packages.py "$offline_dir" --offline "$fixture_dir"
-                fi
+                offline_dir="/home/pdsfixture/scap-offline"
+                mkdir -m 700 "$offline_dir"
+                /usr/bin/python3 -E -s -B /home/pdsfixture/security/apt_packages.py "$offline_dir" --offline "$fixture_dir"
               '\''
-              if [[ "$EXPECTED_RELEASE" == 12 ]]; then
-                apt-get install -y --no-install-recommends /home/pdsfixture/scap-offline/*.deb
-                runuser -u pdsfixture -- bash -euc '\''
-                  fixture_dir="$(mktemp -d)"
-                  /usr/bin/python3 -E -s -B /home/pdsfixture/security/scap_runtime.py "$fixture_dir"
-                '\''
-              fi
+              apt-get install -y --no-install-recommends /home/pdsfixture/scap-offline/*.deb
+              runuser -u pdsfixture -- bash -euc '\''
+                fixture_dir="$(mktemp -d)"
+                /usr/bin/python3 -E -s -B /home/pdsfixture/security/scap_runtime.py "$fixture_dir"
+              '\''
             '
 
   windows-native:
