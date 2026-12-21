@@ -27,16 +27,27 @@ class ReleaseAsset:
     sha256: str
     filename: str
     source: str
+    commit: str = ""
+    source_path: str = ""
+    blob: str = ""
 
     def __post_init__(self):
         if not SAFE_ID.fullmatch(self.id) or not REPOSITORY.fullmatch(self.repository):
             raise ValueError("Invalid upstream release identity")
         if not SAFE_ID.fullmatch(self.release) or not re.fullmatch(r"[a-f0-9]{64}", self.sha256):
             raise ValueError("Expected an exact release and SHA-256 pin")
-        if self.source not in ("github-release", "cisofy-release"):
+        if self.source not in ("github-release", "cisofy-release", "github-raw"):
             raise ValueError("Unsupported upstream release source")
         if self.source == "cisofy-release" and self.repository != "CISOfy/lynis":
             raise ValueError("Unexpected CISOfy release repository")
+        if self.source == "github-raw":
+            if (not re.fullmatch(r"[a-f0-9]{40}", self.commit)
+                    or not re.fullmatch(r"[a-f0-9]{40}", self.blob)
+                    or not all(SAFE_ID.fullmatch(part) for part in self.source_path.split("/"))
+                    or self.filename != self.source_path.split("/")[-1]):
+                raise ValueError("Invalid pinned Git file identity")
+        elif self.commit or self.source_path or self.blob:
+            raise ValueError("Unexpected Git file identity on a release asset")
         if not SAFE_ID.fullmatch(self.asset_name):
             raise ValueError("Invalid upstream asset filename")
 
@@ -47,6 +58,8 @@ class ReleaseAsset:
 
     @property
     def url(self):
+        if self.source == "github-raw":
+            return f"https://raw.githubusercontent.com/{self.repository}/{self.commit}/{self.source_path}"
         if self.source == "cisofy-release":
             return f"https://downloads.cisofy.com/lynis/{self.asset_name}"
         return f"https://github.com/{self.repository}/releases/download/{self.release}/{self.asset_name}"
@@ -56,6 +69,11 @@ class ReleaseAsset:
             raise ValueError(f"{self.id}: release asset exceeds the acquisition limit")
         if hashlib.sha256(content).hexdigest() != self.sha256:
             raise ValueError(f"{self.id}: release does not match the pinned SHA-256")
+        if self.source == "github-raw":
+            git_header = f"blob {len(content)}\0".encode("ascii")
+            identity = hashlib.sha1(git_header + content, usedforsecurity=False).hexdigest()
+            if identity != self.blob:
+                raise ValueError(f"{self.id}: source does not match the pinned Git blob")
         return content
 
 
@@ -64,6 +82,20 @@ class ReleaseManifest:
     assets: dict
     repositories: dict
     unqualified: dict
+
+    def require_repository_file(self, source_id, source_path):
+        source = self.repositories.get(source_id)
+        if source is None:
+            raise ValueError(f"No independently pinned source repository: {source_id}")
+        matches = [record for record in source.get("files", []) if record["path"] == source_path]
+        if len(matches) != 1:
+            raise ValueError(f"No independently pinned repository file: {source_path}")
+        record = matches[0]
+        return ReleaseAsset(
+            id=source_id, repository=source["repository"], release=source["release"],
+            sha256=record["sha256"], filename=source_path.split("/")[-1], source="github-raw",
+            commit=source["commit"], source_path=source_path, blob=record["blob"],
+        )
 
     def require_asset(self, asset_id):
         if asset_id not in self.assets:
@@ -86,7 +118,7 @@ def load_release_manifest(data_directory=None):
         assets[pin.id] = pin
     repositories = {}
     for record in manifest["repositories"]:
-        if (set(record) != {"id", "source", "repository", "release", "commit"}
+        if (set(record) - {"files"} != {"id", "source", "repository", "release", "commit"}
                 or record["source"] != "github-tag"
                 or not SAFE_ID.fullmatch(record["id"])
                 or not REPOSITORY.fullmatch(record["repository"])
@@ -99,7 +131,13 @@ def load_release_manifest(data_directory=None):
     unqualified = manifest["unqualified"]
     if set(unqualified).intersection(assets) or set(unqualified).intersection(repositories):
         raise ValueError("Conflicting pinned and unqualified source identities")
-    return ReleaseManifest(assets, repositories, unqualified)
+    result = ReleaseManifest(assets, repositories, unqualified)
+    for source_id, source in repositories.items():
+        for file in source.get("files", []):
+            if set(file) != {"path", "blob", "sha256"}:
+                raise ValueError("Invalid pinned repository file record")
+            result.require_repository_file(source_id, file["path"])
+    return result
 
 
 def stage_release_asset(pin, destination, *, offline=None):

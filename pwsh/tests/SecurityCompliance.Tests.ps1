@@ -81,6 +81,10 @@ Describe 'PDS security release pins' {
         }
         { Assert-PdsSecurityReleaseContent -Pin $pin -Content $fixture } | Should -Not -Throw
         { Assert-PdsSecurityReleaseContent -Pin $pin -Content ([byte[]](9)) } | Should -Throw
+        $pin | Add-Member -NotePropertyName blob -NotePropertyValue 'cc42615a19da2f7adb9cf5e4ce35052498450963'
+        { Assert-PdsSecurityReleaseContent -Pin $pin -Content $fixture } | Should -Not -Throw
+        $pin.blob = 'a' * 40
+        { Assert-PdsSecurityReleaseContent -Pin $pin -Content $fixture } | Should -Throw
         $pin.sha256 = 'invalid'
         { Assert-PdsSecurityReleaseContent -Pin $pin -Content $fixture } | Should -Throw
     }
@@ -109,6 +113,19 @@ Describe 'PDS security release pins' {
                 Save-PdsSecurityReleaseAsset -Id fixture -Destination $destination -OfflineDirectory $offline.Path -Confirm:$false | Should -Be 'fixture.exe'
                 [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $destination -Name 'fixture.exe')) | Should -Be 'verified fixture bytes'
                 { Save-PdsSecurityReleaseAsset -Id fixture -Destination $destination -OfflineDirectory $offline.Path -Confirm:$false } | Should -Throw
+                Mock Get-PdsSecurityRepositoryFilePin {
+                    [pscustomobject]@{
+                        id = 'fixture'; release = 'v1.0.0'; filename = 'fixture.exe'; source = 'github-raw'
+                        sha256 = '3ef993776411f75268188669a50e9192517feec13436b90e97802c0f4f5e299a'
+                        blob   = 'cc42615a19da2f7adb9cf5e4ce35052498450963'
+                    }
+                }
+                $repository = New-PdsSecurityRunDirectory -Directory $directory -Name 'repository'
+                try {
+                    Save-PdsSecurityReleaseAsset -Id fixture -SourcePath 'lists/fixture.exe' -Destination $repository -OfflineDirectory $offline.Path -Confirm:$false | Should -Be 'fixture.exe'
+                    [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $repository -Name 'fixture.exe')) | Should -Be 'verified fixture bytes'
+                }
+                finally { Close-PdsSecurityDirectory -Directory $repository }
             }
             finally {
                 Close-PdsSecurityDirectory -Directory $destination
@@ -133,6 +150,12 @@ Describe 'PDS security release pins' {
         $pin.sha256 | Should -Be 'a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627'
         { Get-PdsSecurityReleasePin -Id 'microsoft-sct-25h2' } | Should -Throw
         { Get-PdsSecurityReleasePin -Id '../replacement' } | Should -Throw
+        $sourcePath = 'lists/finding_list_msft_security_baseline_windows_11_25h2_machine.csv'
+        $file = Get-PdsSecurityRepositoryFilePin -Id 'hardeningkitty' -SourcePath $sourcePath
+        $file.commit | Should -Be 'da0976073caad006c48b2478588c2f7fa572ab46'
+        $file.blob | Should -Be 'c2125e45a5d99806971e97309de4150b6656c495'
+        $file.sha256 | Should -Be 'baa410992d0dee824ee7c3df399fe6c76403775d7d998c104b2e666eeef15e25'
+        { Get-PdsSecurityRepositoryFilePin -Id 'hardeningkitty' -SourcePath '../replacement.ps1' } | Should -Throw
     }
 }
 
@@ -145,6 +168,14 @@ Describe 'PDS security profile and identity contracts' {
         $profiles.Count | Should -Be 1
         $profiles[0].role | Should -Be 'workstation'
         $profiles[0].qualification | Should -Be 'required'
+        $hardeningKitty = $profiles[0].providers | Where-Object id -EQ 'hardeningkitty'
+        $hardeningKitty.source_identity.release | Should -Be 'v.0.9.4'
+        $hardeningKitty.native_content.lists.Count | Should -Be 2
+        $hardeningKitty.native_content.lists[0].inventory_count | Should -Be 438
+        $hardeningKitty.native_content.lists[1].scope | Should -Be 'user'
+        $sct = $profiles[0].providers | Where-Object id -EQ 'microsoft-sct'
+        $sct.native_content.archive | Should -Be 'Windows 11 v25H2 Security Baseline.zip'
+        $sct.source_identity.qualification | Should -Be 'required'
     }
 
     It 'rejects unsupported Windows versions and editions' {

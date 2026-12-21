@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +65,31 @@ class SupportTests(unittest.TestCase):
                 profiles = json.loads(result.stdout)
                 self.assertEqual(roles, {profile["role"] for profile in profiles})
                 self.assertTrue(all(profile["qualification"] == "required" for profile in profiles))
+
+    def test_candidate_profiles_expose_exact_benchmark_content_and_role(self):
+        def provider(host, role, provider_id):
+            result = self.run_function("pds_security_profiles", self.write_json("host.json", host))
+            self.assertEqual(0, result.returncode, result.stderr)
+            profile = next(profile for profile in json.loads(result.stdout) if profile["role"] == role)
+            self.assertEqual("required", profile["qualification"])
+            return next(item for item in profile["providers"] if item["id"] == provider_id)
+
+        ubuntu = provider(ubuntu_host(), "workstation", "openscap")
+        self.assertEqual("xccdf_org.ssgproject.content_profile_cis_level1_workstation", ubuntu["native_content"]["native_profile"]["id"])
+        self.assertEqual("a194696d464e7a8c3249e1e16c27245a2a5b91a8922e1190c787aed59cfff346", ubuntu["native_content"]["sha256"])
+        self.assertEqual(648, ubuntu["native_content"]["inventory_count"])
+        self.assertEqual("v0.1.83", ubuntu["source_identity"]["release"])
+        server = provider(ubuntu_host("container"), "container", "openscap")
+        self.assertEqual("xccdf_org.ssgproject.content_profile_cis_level1_server", server["native_content"]["native_profile"]["id"])
+        fedora = {**ubuntu_host("server"), "distribution": "fedora", "release": "43"}
+        self.assertEqual("draft", provider(fedora, "server", "openscap")["native_content"]["native_profile"]["classification"])
+        rocky = {**ubuntu_host("server"), "distribution": "rocky", "release": "9"}
+        self.assertEqual("unavailable", provider(rocky, "server", "openscap")["native_content"]["availability"])
+        apple = {"id": "apple", "family": "macos", "release": "27", "architecture": "arm64", "role": "workstation"}
+        mscp = provider(apple, "workstation", "mscp")
+        self.assertEqual("src/mscp/data/baselines/macos/cis_lvl1_macos_27.0.yaml", mscp["native_content"]["path"])
+        self.assertEqual(97, mscp["native_content"]["inventory_count"])
+        self.assertEqual("release_27.1", mscp["source_identity"]["release"])
 
     def test_unsupported_host_and_role_are_not_treated_as_compatible(self):
         host = ubuntu_host()
@@ -201,6 +227,70 @@ class ReleasePinTests(unittest.TestCase):
         with patch.object(self.dependencies, "urlopen", return_value=io.BytesIO(self.content)):
             self.assertEqual(self.pin.asset_name, self.dependencies.stage_release_asset(self.pin, self.destination))
         self.assertEqual(self.content, (self.destination / self.pin.asset_name).read_bytes())
+
+    def test_pinned_git_files_are_bound_to_the_tag_commit_and_blob_identity(self):
+        sources = self.dependencies.load_release_manifest(SECURITY_ROOT / "data")
+        name = "lists/finding_list_msft_security_baseline_windows_11_25h2_machine.csv"
+        pin = sources.require_repository_file("hardeningkitty", name)
+        self.assertEqual("da0976073caad006c48b2478588c2f7fa572ab46", pin.commit)
+        self.assertEqual("c2125e45a5d99806971e97309de4150b6656c495", pin.blob)
+        self.assertEqual("baa410992d0dee824ee7c3df399fe6c76403775d7d998c104b2e666eeef15e25", pin.sha256)
+        self.assertEqual(f"https://raw.githubusercontent.com/scipag/HardeningKitty/{pin.commit}/{name}", pin.url)
+        with self.assertRaises(ValueError):
+            sources.require_repository_file("hardeningkitty", "../unverified.ps1")
+        fixture_blob = hashlib.sha1(f"blob {len(self.content)}\0".encode() + self.content).hexdigest()
+        fixture = self.dependencies.ReleaseAsset(
+            id="fixture-file", repository="example/release", release="v1.2.3", source="github-raw",
+            sha256=self.pin.sha256, filename="test.csv", commit="b" * 40, source_path="lists/test.csv", blob=fixture_blob,
+        )
+        (self.offline / fixture.asset_name).write_bytes(self.content)
+        self.assertEqual(fixture.asset_name, self.dependencies.stage_release_asset(fixture, self.destination, offline=self.offline))
+        self.assertEqual(self.content, (self.destination / fixture.asset_name).read_bytes())
+        from dataclasses import replace
+        with self.assertRaisesRegex(ValueError, "Git blob"):
+            replace(fixture, blob="a" * 40).verify(self.content)
+
+    def test_scap_member_acquisition_validates_stream_digest_and_complete_inventory(self):
+        from dataclasses import replace
+        from io import BytesIO
+        import scap_content
+        data = b"""<ds:data-stream-collection xmlns:ds="http://scap.nist.gov/schema/scap/source/1.2" xmlns:x="http://checklists.nist.gov/xccdf/1.2">
+          <ds:component><x:Benchmark id="fixture-benchmark"><x:Profile id="fixture-profile"><x:select idref="rule-a" selected="true"/></x:Profile>
+            <x:Group id="group-a"><x:Rule id="rule-a"/><x:Rule id="rule-b"/></x:Group>
+          </x:Benchmark></ds:component></ds:data-stream-collection>"""
+        native_content = {
+            "source_id": "fixture", "archive_member": "release/fixture-ds.xml", "sha256": hashlib.sha256(data).hexdigest(),
+            "benchmark_id": "fixture-benchmark", "inventory_count": 2, "native_profile": {"id": "fixture-profile"},
+        }
+
+        def archive_with_entries(entries):
+            memory = BytesIO()
+            with tarfile.open(fileobj=memory, mode="w:gz") as archive:
+                for name, value in entries:
+                    info = tarfile.TarInfo(name)
+                    info.size = len(value)
+                    archive.addfile(info, BytesIO(value))
+            value = memory.getvalue()
+            (self.offline / self.pin.asset_name).write_bytes(value)
+            return replace(self.pin, sha256=hashlib.sha256(value).hexdigest())
+
+        pinned = archive_with_entries([(native_content["archive_member"], data), ("../../unrelated", b"ignored")])
+        result = scap_content.stage_datastream(pinned, native_content, self.offline, self.destination)
+        self.assertEqual("fixture-ds.xml", result["artifact"])
+        self.assertEqual(["rule-a", "rule-b"], result["rules"])
+        self.assertEqual([{"id": "rule-a", "selected": True}], result["selections"])
+        self.assertEqual(data, (self.destination / result["artifact"]).read_bytes())
+        self.assertFalse((self.root / "unrelated").exists())
+        with self.assertRaises(FileExistsError):
+            scap_content.stage_datastream(pinned, native_content, self.offline, self.destination)
+        (self.destination / result["artifact"]).unlink()
+        for malformed in ({**native_content, "sha256": "0" * 64}, {**native_content, "inventory_count": 3}, {**native_content, "archive_member": "../fixture-ds.xml"}, {**native_content, "native_profile": {"id": "unknown"}}):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                scap_content.stage_datastream(pinned, malformed, self.offline, self.destination)
+            self.assertEqual([], list(self.destination.iterdir()))
+        pinned = archive_with_entries([(native_content["archive_member"], data), (native_content["archive_member"], data)])
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            scap_content.stage_datastream(pinned, native_content, self.offline, self.destination)
 
     def test_manifest_updater_discovers_every_release_identity(self):
         import re

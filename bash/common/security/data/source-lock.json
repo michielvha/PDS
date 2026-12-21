@@ -64,21 +64,112 @@
       "source": "github-tag",
       "repository": "scipag/HardeningKitty",
       "release": "v.0.9.4",
-      "commit": "da0976073caad006c48b2478588c2f7fa572ab46"
+      "commit": "da0976073caad006c48b2478588c2f7fa572ab46",
+      "files": [
+        {
+          "path": "HardeningKitty.psd1",
+          "blob": "6d7e3bbd13a2752ca2a4c214f79de9d42445384c",
+          "sha256": "9789ff549f0e9d4fff0d1dd31620459b9af3bb47968d202a83c24b0ea5641bde"
+        },
+        {
+          "path": "HardeningKitty.psm1",
+          "blob": "8863e5ed9964ae84da2fe31a05c58d427fb95d34",
+          "sha256": "01eba5f0f4f11fa21616946bd9ea7eccd56079abb9cafdc7b8e7c60c75f63aee"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "b815587bf20adc2c5e65672fed5a1d7f2f09e334",
+          "sha256": "113588f4cbc8ee7cac9ae1725d9934a95ef084a16e4008fec776bb9a0113575b"
+        },
+        {
+          "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_machine.csv",
+          "blob": "c2125e45a5d99806971e97309de4150b6656c495",
+          "sha256": "baa410992d0dee824ee7c3df399fe6c76403775d7d998c104b2e666eeef15e25"
+        },
+        {
+          "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_user.csv",
+          "blob": "63bc3186b26e6a762904d429ddbe73f1733250d0",
+          "sha256": "d9bf1d53ff063b4690a49d2c3e75d65818cb33158d419022fc5ddd4eca4fc277"
+        },
+        {
+          "path": "lists/finding_list_msft_security_baseline_windows_server_2022_21h2_member_machine.csv",
+          "blob": "23120a2f93c3caccaf3c0b59143434ca3c8e7ebb",
+          "sha256": "40a8f4992877fbe045425ceb387ac69bbfa38472286b3b1194cbf93b1fcbb99e"
+        },
+        {
+          "path": "lists/finding_list_msft_security_baseline_windows_server_2025_2602_member_machine.csv",
+          "blob": "278b8502fe8cc81f25adfd6bd66149433721d9c8",
+          "sha256": "edc1f6a580735a12d5054ccb1333cdff966b1c2040e3140267e356b5cdc13a94"
+        }
+      ]
     },
     {
       "id": "mscp-26",
       "source": "github-tag",
       "repository": "usnistgov/macos_security",
       "release": "tahoe_rev3",
-      "commit": "beceac1d21baf9d924c2780f2e248577435bbfb1"
+      "commit": "beceac1d21baf9d924c2780f2e248577435bbfb1",
+      "files": [
+        {
+          "path": "baselines/cis_lvl1.yaml",
+          "blob": "22349f517e95fd7354c8fee88e2277cd8013d513",
+          "sha256": "950cfea30b45477e55425aba92d40cc9500f70a894eb9e6c15aadf2017614c6d"
+        },
+        {
+          "path": "scripts/generate_guidance.py",
+          "blob": "b5cfe3349d3fb8eea0d7c69f60a845e73ac5f8d4",
+          "sha256": "3118e31d778af073d2f343d25a89b6cc8b9b19d0433034e086e646906eb74a81"
+        },
+        {
+          "path": "scripts/generate_baseline.py",
+          "blob": "661152e304db1d8b73bf5deebd90ec0b30e604d7",
+          "sha256": "f6b59b821b6e35223ed3a974b416195663b2178f34f11fb7da6495a0ffafd9e2"
+        },
+        {
+          "path": "VERSION.yaml",
+          "blob": "bf27ae319647c8462caaaea32bc2e88800033295",
+          "sha256": "40e916c3e8b596344af72b1e872efce35ab24304a559f0807111c7d8aa073174"
+        }
+      ]
     },
     {
       "id": "mscp-27",
       "source": "github-tag",
       "repository": "usnistgov/macos_security",
       "release": "release_27.1",
-      "commit": "ed2c210123db4fa9a195c0e4b065c7832051d328"
+      "commit": "ed2c210123db4fa9a195c0e4b065c7832051d328",
+      "files": [
+        {
+          "path": "src/mscp/data/baselines/macos/cis_lvl1_macos_27.0.yaml",
+          "blob": "1b409b0dfeddf88790460587d138ddc21db806f2",
+          "sha256": "7e394e137853a8edf22fc0716aa6ebafe922a7a90c7f9b946325216bb740ef35"
+        },
+        {
+          "path": "scripts/generate_guidance.py",
+          "blob": "9d5ebfe202389d5510963a0e71a7a2aecd1ed32c",
+          "sha256": "cefb96a4a58a00cf6540b71daeca5bd401c4f55b54e926179be2d599078869e4"
+        },
+        {
+          "path": "scripts/generate_baseline.py",
+          "blob": "37ea5f4180b6e11f6035421205374c468cf2d78d",
+          "sha256": "201877740fc5a5e3283fc6b51b3f5c885b0137af6ff2067ff8914ba056e04dca"
+        },
+        {
+          "path": "mscp.py",
+          "blob": "890b27c58dff2e67f25b2802679a30b3b49362bf",
+          "sha256": "d27c01be21685827513723f54f18833f41054d538b34cd263f90294eef32a0cb"
+        },
+        {
+          "path": "pyproject.toml",
+          "blob": "ae2fcab10e2c915cc67f604ac539beac9a312ab9",
+          "sha256": "306620e9a8efde9d3d8f7de069f5c2ebc43fd267a3bd53d9ee6793d5d568b3ff"
+        },
+        {
+          "path": "requirements.txt",
+          "blob": "fa35612c8843ba48b4f7a5563ccfcb716382156e",
+          "sha256": "1e2bffe644de0d46ec1684e4501055d95a6fd5ce79e4f28e9a0fa2cf75b52c0d"
+        }
+      ]
     }
   ],
   "unqualified": {

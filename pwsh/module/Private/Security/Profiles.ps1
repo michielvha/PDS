@@ -141,13 +141,44 @@ function Get-PdsSecurityScope {
     }
 }
 
+function Get-PdsSecurityProviderCandidate {
+    param ([psobject]$Provider, [string]$Release, [psobject]$SourceManifest)
+
+    $candidate = $Provider.PSObject.Copy()
+    $sourceId = if ($Provider.PSObject.Properties['source_id']) { $Provider.source_id }
+    if ($Provider.PSObject.Properties['content_by_release']) {
+        $entry = $Provider.content_by_release.PSObject.Properties[$Release]
+        if (-not $entry) { throw 'No matching release content.' }
+        $candidate.PSObject.Properties.Remove('content_by_release')
+        $candidate | Add-Member -NotePropertyName native_content -NotePropertyValue $entry.Value
+        $sourceId = $entry.Value.source_id
+    }
+    if (-not $sourceId) { return $candidate }
+    $assets = @($SourceManifest.assets | Where-Object id -CEQ $sourceId)
+    $repositories = @($SourceManifest.repositories | Where-Object id -CEQ $sourceId)
+    $unqualified = $SourceManifest.unqualified.PSObject.Properties[$sourceId]
+    if ($assets.Count -eq 1 -and $repositories.Count -eq 0 -and -not $unqualified) {
+        $identity = [pscustomobject]@{ id = $sourceId; release = $assets[0].release; sha256 = $assets[0].sha256; qualification = 'required' }
+    }
+    elseif ($repositories.Count -eq 1 -and $assets.Count -eq 0 -and -not $unqualified) {
+        $identity = [pscustomobject]@{ id = $sourceId; release = $repositories[0].release; commit = $repositories[0].commit; qualification = 'required' }
+    }
+    elseif ($unqualified -and $assets.Count -eq 0 -and $repositories.Count -eq 0) {
+        $identity = [pscustomobject]@{ id = $sourceId; qualification = 'required'; reason = $unqualified.Value }
+    }
+    else { throw 'Unrecognized or ambiguous provider source.' }
+    $candidate | Add-Member -NotePropertyName source_identity -NotePropertyValue $identity
+    $candidate
+}
+
 function Get-PdsSecurityProfilesInternal {
     [CmdletBinding()]
     param ([Parameter(Mandatory)][psobject]$HostIdentity)
 
     $dataDirectory = Get-PdsSecurityDataDirectory
     $matrix = Get-Content -LiteralPath (Join-Path $dataDirectory 'support-matrix.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-    if ($matrix.schema_version -ne 1 -or $HostIdentity.family -ne 'windows') {
+    $manifest = Get-Content -LiteralPath (Join-Path $dataDirectory 'source-lock.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($matrix.schema_version -ne 1 -or $manifest.schema_version -ne 1 -or $HostIdentity.family -ne 'windows') {
         throw 'Unsupported security matrix or host family.'
     }
     $targets = @($matrix.targets | Where-Object {
@@ -167,7 +198,7 @@ function Get-PdsSecurityProfilesInternal {
             release       = $HostIdentity.release
             architecture  = $HostIdentity.architecture
             role          = $role
-            providers     = $target.providers
+            providers     = @($target.providers | ForEach-Object { Get-PdsSecurityProviderCandidate -Provider $_ -Release $HostIdentity.release -SourceManifest $manifest })
             qualification = 'required'
         }
     }

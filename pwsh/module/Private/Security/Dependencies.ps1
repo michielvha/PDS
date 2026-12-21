@@ -1,8 +1,7 @@
-function Get-PdsSecurityReleasePin {
+function Get-PdsSecuritySourceManifest {
     [CmdletBinding()]
-    param ([Parameter(Mandatory)][string]$Id)
+    param ()
 
-    Assert-PdsSecurityArtifactName -Name $Id
     $directory = Open-PdsSecurityDirectory -Path (Get-PdsSecurityDataDirectory)
     try {
         $bytes = Read-PdsSecurityArtifact -Directory $directory -Name 'source-lock.json'
@@ -14,6 +13,15 @@ function Get-PdsSecurityReleasePin {
     if ($manifest.schema_version -ne 1) {
         throw 'Unsupported security source lock schema.'
     }
+    $manifest
+}
+
+function Get-PdsSecurityReleasePin {
+    [CmdletBinding()]
+    param ([Parameter(Mandatory)][string]$Id)
+
+    Assert-PdsSecurityArtifactName -Name $Id
+    $manifest = Get-PdsSecuritySourceManifest
     $pins = @($manifest.assets | Where-Object { $_.id -ceq $Id })
     if ($pins.Count -ne 1) {
         throw "No independently pinned release asset: $Id"
@@ -25,6 +33,41 @@ function Get-PdsSecurityReleasePin {
     }
     Assert-PdsSecurityArtifactName -Name $pin.filename
     $pin
+}
+
+function Get-PdsSecurityRepositoryFilePin {
+    [CmdletBinding()]
+    param ([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$SourcePath)
+
+    Assert-PdsSecurityArtifactName -Name $Id
+    foreach ($component in $SourcePath.Split('/')) {
+        Assert-PdsSecurityArtifactName -Name $component
+    }
+    $manifest = Get-PdsSecuritySourceManifest
+    $repositories = @($manifest.repositories | Where-Object { $_.id -ceq $Id })
+    if ($repositories.Count -ne 1) { throw "No independently pinned source repository: $Id" }
+    $repository = $repositories[0]
+    if ($repository.source -cne 'github-tag' -or $repository.repository -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$' -or
+        $repository.release -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $repository.commit -cnotmatch '^[a-f0-9]{40}$') {
+        throw 'Invalid pinned Git repository identity.'
+    }
+    $pins = @($repository.files | Where-Object { $_.path -ceq $SourcePath })
+    if ($pins.Count -ne 1) { throw "No independently pinned repository file: $SourcePath" }
+    $pin = $pins[0]
+    if ($pin.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $pin.blob -cnotmatch '^[a-f0-9]{40}$') {
+        throw 'Invalid pinned Git file identity.'
+    }
+    [pscustomobject]@{
+        id          = $Id
+        source      = 'github-raw'
+        repository  = $repository.repository
+        release     = $repository.release
+        commit      = $repository.commit
+        source_path = $SourcePath
+        filename    = $SourcePath.Split('/')[-1]
+        blob        = $pin.blob
+        sha256      = $pin.sha256
+    }
 }
 
 function Assert-PdsSecurityReleaseContent {
@@ -50,6 +93,19 @@ function Assert-PdsSecurityReleaseContent {
     if ($digest -cne $Pin.sha256) {
         throw "$($Pin.id): release does not match the pinned SHA-256."
     }
+    if ($Pin.PSObject.Properties['blob']) {
+        if ($Pin.blob -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid pinned Git blob identity.' }
+        # Git uses SHA-1 for object identity. The independent SHA-256 check above
+        # establishes the artifact's integrity before checking its Git identity.
+        $gitHeader = [Text.Encoding]::ASCII.GetBytes("blob $($Content.Length)`0")
+        $gitAlgorithm = [Security.Cryptography.SHA1]::Create()
+        try {
+            $bytes = [byte[]]($gitHeader + $Content)
+            $gitDigest = ([BitConverter]::ToString($gitAlgorithm.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+        }
+        finally { $gitAlgorithm.Dispose() }
+        if ($gitDigest -cne $Pin.blob) { throw "$($Pin.id): source does not match the pinned Git blob." }
+    }
 }
 
 function Save-PdsSecurityReleaseAsset {
@@ -57,10 +113,14 @@ function Save-PdsSecurityReleaseAsset {
     param (
         [Parameter(Mandatory)][string]$Id,
         [Parameter(Mandatory)][psobject]$Destination,
-        [string]$OfflineDirectory
+        [string]$OfflineDirectory,
+        [ValidateNotNullOrEmpty()][string]$SourcePath
     )
 
-    $pin = Get-PdsSecurityReleasePin -Id $Id
+    $pin = if ($PSBoundParameters.ContainsKey('SourcePath')) {
+        Get-PdsSecurityRepositoryFilePin -Id $Id -SourcePath $SourcePath
+    }
+    else { Get-PdsSecurityReleasePin -Id $Id }
     Assert-PdsSecurityDirectoryCurrent -Directory $Destination
     if (-not $Destination.Private) { throw 'Release acquisition requires a private destination.' }
     $path = Join-Path $Destination.Path $pin.filename
@@ -79,7 +139,10 @@ function Save-PdsSecurityReleaseAsset {
         try {
             $client.Timeout = [TimeSpan]::FromSeconds(60)
             $client.MaxResponseContentBufferSize = 512MB
-            $uri = "https://github.com/$($pin.repository)/releases/download/$($pin.release)/$($pin.filename)"
+            $uri = if ($pin.source -eq 'github-raw') {
+                "https://raw.githubusercontent.com/$($pin.repository)/$($pin.commit)/$($pin.source_path)"
+            }
+            else { "https://github.com/$($pin.repository)/releases/download/$($pin.release)/$($pin.filename)" }
             $content = $client.GetByteArrayAsync($uri).GetAwaiter().GetResult()
         }
         finally { $client.Dispose() }

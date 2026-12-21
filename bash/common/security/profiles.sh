@@ -103,7 +103,8 @@ pds_security_profiles() {
     command -v jq >/dev/null || { printf 'Security profile discovery requires jq.\n' >&2; return 3; }
     data_dir="$(pds_security_data_dir)" || return 3
     jq -ne -L "$data_dir" --slurpfile host "$1" --slurpfile matrix "$data_dir/support-matrix.json" \
-        'include "support"; profiles(one_document($matrix); one_document($host))' || return 2
+        --slurpfile lock "$data_dir/source-lock.json" \
+        'include "support"; describe_profiles(one_document($matrix); one_document($host); one_document($lock))' || return 2
 }
 
 pds_security_resolve_policy() {

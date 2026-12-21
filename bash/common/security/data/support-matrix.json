@@ -19,11 +19,50 @@
         {
           "id": "openscap",
           "content": "ComplianceAsCode Debian",
-          "profile": "cis-level1-by-role"
+          "profile": "cis-level1-by-role",
+          "content_by_release": {
+            "12": {
+              "source_id": "complianceascode",
+              "availability": "candidate",
+              "archive_member": "scap-security-guide-0.1.83/ssg-debian12-ds.xml",
+              "sha256": "784361b26e99c0ddcabbb53d254140f71240d4894c210947e009d058c00c5a45",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_DEBIAN-12",
+              "inventory_count": 887,
+              "profile_by_role": {
+                "workstation": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_workstation",
+                  "classification": "cis-level1"
+                },
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
+                  "classification": "cis-level1"
+                }
+              }
+            },
+            "13": {
+              "source_id": "complianceascode",
+              "availability": "candidate",
+              "archive_member": "scap-security-guide-0.1.83/ssg-debian13-ds.xml",
+              "sha256": "2d00cd5e44f105379b402ef5f1088959a14909140687dbb017d8f6ea294af2c3",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_DEBIAN-13",
+              "inventory_count": 802,
+              "profile_by_role": {
+                "workstation": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_workstation",
+                  "classification": "cis-level1"
+                },
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
+                  "classification": "cis-level1"
+                }
+              }
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -48,11 +87,32 @@
         {
           "id": "openscap",
           "content": "ComplianceAsCode Ubuntu",
-          "profile": "cis-level1-by-role"
+          "profile": "cis-level1-by-role",
+          "content_by_release": {
+            "22.04": {
+              "source_id": "complianceascode",
+              "availability": "candidate",
+              "archive_member": "scap-security-guide-0.1.83/ssg-ubuntu2204-ds.xml",
+              "sha256": "a05cf0130823a0b5a6f20057e56c056e470ed64168702a43aedeabe9f9eea24d",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_UBUNTU_22-04",
+              "inventory_count": 639,
+              "profile_by_role": {
+                "workstation": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_workstation",
+                  "classification": "cis-level1"
+                },
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
+                  "classification": "cis-level1"
+                }
+              }
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -79,11 +139,40 @@
         {
           "id": "openscap",
           "content": "ComplianceAsCode Ubuntu",
-          "profile": "cis-level1-by-role"
+          "profile": "cis-level1-by-role",
+          "content_by_release": {
+            "24.04": {
+              "source_id": "complianceascode",
+              "availability": "candidate",
+              "archive_member": "scap-security-guide-0.1.83/ssg-ubuntu2404-ds.xml",
+              "sha256": "a194696d464e7a8c3249e1e16c27245a2a5b91a8922e1190c787aed59cfff346",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_UBUNTU_24-04",
+              "inventory_count": 648,
+              "profile_by_role": {
+                "workstation": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_workstation",
+                  "classification": "cis-level1"
+                },
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
+                  "classification": "cis-level1"
+                },
+                "container": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
+                  "classification": "cis-level1"
+                },
+                "kubernetes": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_level1_server",
+                  "classification": "cis-level1"
+                }
+              }
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -111,11 +200,44 @@
         {
           "id": "openscap",
           "content": "ComplianceAsCode Fedora",
-          "profile": "cusp-or-identified-draft-by-role"
+          "profile": "cusp-or-identified-draft-by-role",
+          "content_by_release": {
+            "43": {
+              "source_id": "complianceascode",
+              "availability": "candidate",
+              "archive_member": "scap-security-guide-0.1.83/ssg-fedora-ds.xml",
+              "sha256": "6cd2cbf960e932c8dc8f69dfbede0a1a4b4690d2c1339b47a4eec3d8d7822e5b",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_FEDORA",
+              "inventory_count": 1105,
+              "profile_by_role": {
+                "workstation": {
+                  "id": "xccdf_org.ssgproject.content_profile_cusp_fedora",
+                  "classification": "cusp"
+                },
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_server_l1",
+                  "classification": "draft"
+                },
+                "container": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_server_l1",
+                  "classification": "draft"
+                },
+                "virtualization": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_server_l1",
+                  "classification": "draft"
+                },
+                "vpn": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_server_l1",
+                  "classification": "draft"
+                }
+              }
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -139,7 +261,8 @@
       "providers": [
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -163,11 +286,19 @@
         {
           "id": "openscap",
           "content": "ComplianceAsCode Rocky",
-          "profile": "cis-level1-server-if-qualified"
+          "profile": "cis-level1-server-if-qualified",
+          "content_by_release": {
+            "9": {
+              "source_id": "complianceascode",
+              "availability": "unavailable",
+              "reason": "No Rocky Linux 9-specific data stream was present in the pinned release archive. Distribution-matched package content requires qualification."
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -192,11 +323,28 @@
         {
           "id": "openscap",
           "content": "ComplianceAsCode Oracle Linux",
-          "profile": "distribution-matched-if-qualified"
+          "profile": "distribution-matched-if-qualified",
+          "content_by_release": {
+            "9": {
+              "source_id": "complianceascode",
+              "availability": "candidate",
+              "archive_member": "scap-security-guide-0.1.83/ssg-ol9-ds.xml",
+              "sha256": "c46b0c29c643f0a6e06612b9596d192bab16acb7a0b14e313a0fddf9f752e243",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_OL-9",
+              "inventory_count": 938,
+              "profile_by_role": {
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_standard",
+                  "classification": "distribution-standard"
+                }
+              }
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -221,11 +369,36 @@
       "providers": [
         {
           "id": "microsoft-sct",
-          "profile": "windows-11-25h2"
+          "profile": "windows-11-25h2",
+          "content_by_release": {
+            "25H2": {
+              "source_id": "microsoft-sct-25h2",
+              "availability": "unqualified",
+              "archive": "Windows 11 v25H2 Security Baseline.zip"
+            }
+          }
         },
         {
           "id": "hardeningkitty",
-          "profile": "machine-and-user"
+          "profile": "machine-and-user",
+          "content_by_release": {
+            "25H2": {
+              "source_id": "hardeningkitty",
+              "availability": "candidate",
+              "lists": [
+                {
+                  "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_machine.csv",
+                  "scope": "machine",
+                  "inventory_count": 438
+                },
+                {
+                  "path": "lists/finding_list_msft_security_baseline_windows_11_25h2_user.csv",
+                  "scope": "user",
+                  "inventory_count": 5
+                }
+              ]
+            }
+          }
         },
         {
           "id": "pds",
@@ -251,11 +424,47 @@
       "providers": [
         {
           "id": "microsoft-sct",
-          "profile": "edition-release-matched"
+          "profile": "edition-release-matched",
+          "content_by_release": {
+            "2022": {
+              "source_id": "microsoft-sct-2022",
+              "availability": "unqualified",
+              "archive": "Windows Server 2022 Security Baseline.zip"
+            },
+            "2025": {
+              "source_id": "microsoft-sct-2025",
+              "availability": "unqualified",
+              "archive": "Windows Server 2025 Security Baseline - 2602.zip"
+            }
+          }
         },
         {
           "id": "hardeningkitty",
-          "profile": "machine"
+          "profile": "machine",
+          "content_by_release": {
+            "2022": {
+              "source_id": "hardeningkitty",
+              "availability": "candidate",
+              "lists": [
+                {
+                  "path": "lists/finding_list_msft_security_baseline_windows_server_2022_21h2_member_machine.csv",
+                  "scope": "machine",
+                  "inventory_count": 328
+                }
+              ]
+            },
+            "2025": {
+              "source_id": "hardeningkitty",
+              "availability": "candidate",
+              "lists": [
+                {
+                  "path": "lists/finding_list_msft_security_baseline_windows_server_2025_2602_member_machine.csv",
+                  "scope": "machine",
+                  "inventory_count": 354
+                }
+              ]
+            }
+          }
         },
         {
           "id": "pds",
@@ -279,11 +488,21 @@
         {
           "id": "mscp",
           "content": "tahoe_rev3",
-          "profile": "cis-level1"
+          "profile": "cis-level1",
+          "content_by_release": {
+            "26": {
+              "source_id": "mscp-26",
+              "availability": "candidate",
+              "path": "baselines/cis_lvl1.yaml",
+              "sha256": "950cfea30b45477e55425aba92d40cc9500f70a894eb9e6c15aadf2017614c6d",
+              "inventory_count": 100
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
@@ -306,11 +525,21 @@
         {
           "id": "mscp",
           "content": "release_27.1",
-          "profile": "cis-level1"
+          "profile": "cis-level1",
+          "content_by_release": {
+            "27": {
+              "source_id": "mscp-27",
+              "availability": "candidate",
+              "path": "src/mscp/data/baselines/macos/cis_lvl1_macos_27.0.yaml",
+              "sha256": "7e394e137853a8edf22fc0716aa6ebafe922a7a90c7f9b946325216bb740ef35",
+              "inventory_count": 97
+            }
+          }
         },
         {
           "id": "lynis",
-          "profile": "system"
+          "profile": "system",
+          "source_id": "lynis"
         },
         {
           "id": "pds",
