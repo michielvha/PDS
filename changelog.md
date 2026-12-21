@@ -31,6 +31,7 @@
 - Verify complete mSCP source archives against pinned Git tree and package identities, staging private online or offline source trees.
 - Pin and verify mSCP native Python wheel dependencies and the complete release-matched baseline inventory.
 - Generate the release-matched native mSCP check script and confine its audit artifacts and explicit target identity without refreshing managed preferences.
+- Record approved Unix transactions and resource ownership atomically, supporting stale-plan refusal, idempotent retry and verified rollback through typed adapters.
 - Independently assess Linux kernel settings, Windows machine policy and Mac firewall and time settings through native read-only interfaces.
 - Read independently evaluated OpenSSH configuration settings for explicit connection contexts, retaining uncertain and unknown evidence.
 - Preserve every original HardeningKitty policy row, including separate machine and user scopes and disambiguated native rule identifiers for distinct settings.

@@ -175,6 +175,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests/security -p test_support.py -v
           python3 -B -m unittest discover -s tests/security -p test_artifacts.py -v
+          python3 -B -m unittest discover -s tests/security -p test_linux_remediation.py -v
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})
