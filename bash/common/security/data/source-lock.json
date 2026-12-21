@@ -204,7 +204,7 @@
     "microsoft-sct-25h2": "Windows 11 v25H2 Security Baseline.zip requires independently qualified content identity.",
     "microsoft-sct-2022": "Windows Server 2022 Security Baseline.zip requires independently qualified content identity.",
     "microsoft-sct-2025": "Windows Server 2025 Security Baseline - 2602.zip requires independently qualified content identity.",
-    "lgpo": "LGPO.zip has exact independent archive and executable pins in windows-tool-lock.json; native Authenticode and local policy action qualification remain required.",
+    "lgpo": "LGPO 3.0.2004.13001 has exact verified archive, executable and native Authenticode identities in windows-tool-lock.json; individual local policy actions remain unqualified.",
     "policy-analyzer": "PolicyAnalyzer.zip requires independently qualified executable identity.",
     "macos-bash": "A qualified Homebrew Bash and its runtime identity are required.",
     "mscp-generated-26": "The generated provider script and isolated rule inventory require qualification.",

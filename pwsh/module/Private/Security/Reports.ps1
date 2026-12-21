@@ -151,3 +151,47 @@ function Compare-PdsSecurityAssessmentReportInternal {
     $second = Read-PdsSecurityAssessmentReport -Path $After -JqExecutable $JqExecutable
     Invoke-PdsSecurityReportContract -Filter 'compare-assessments.jq' -JqExecutable $JqExecutable -InputJson ('{"before":' + $first.Content + ',"after":' + $second.Content + '}')
 }
+
+function Complete-PdsSecurityAssessmentReport {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][psobject]$RunDirectory,
+        [Parameter(Mandatory)][psobject]$Resolved,
+        [Parameter(Mandatory)][psobject]$HostIdentity,
+        [Parameter(Mandatory)][psobject]$Scope,
+        [Parameter(Mandatory)][psobject[]]$Providers,
+        [Parameter(Mandatory)][string]$JqExecutable,
+        [Parameter(Mandatory)][string]$Revision,
+        [Parameter(Mandatory)][string]$StartedAt,
+        [Parameter(Mandatory)][string]$FinishedAt
+    )
+    $policy = $Resolved.policy
+    $target = @($policy.target.PSObject.Properties)
+    $identity = @($HostIdentity.PSObject.Properties | Where-Object Name -CNE 'id')
+    if ($target.Count -ne $identity.Count) { throw 'Resolved policy target differs from the assessed host.' }
+    foreach ($property in $target) {
+        if (-not $HostIdentity.PSObject.Properties[$property.Name] -or $HostIdentity.($property.Name) -cne $property.Value) {
+            throw 'Resolved policy target differs from the assessed host.'
+        }
+    }
+    $payload = ConvertTo-Json -InputObject ([ordered]@{ resolved = $Resolved; providers = $Providers }) -Depth 100 -Compress
+    $normalized = Invoke-PdsSecurityReportContract -Filter 'assessment-policy.jq' -JqExecutable $JqExecutable -InputJson $payload
+    $policyJson = ConvertTo-Json -InputObject $policy -Depth 100 -Compress
+    $canonical = Invoke-PdsSecurityPinnedJq -Path $JqExecutable -Arguments @('-cS', '.') -InputJson $policyJson
+    if ($canonical.ExitCode -ne 0) { throw 'The verified policy identity cannot be serialized.' }
+    $digest = Get-PdsSecurityByteDigest -Content ([Text.Encoding]::UTF8.GetBytes(($canonical.Output -join "`n")))
+    $report = [pscustomobject]@{
+        schema_version = 1
+        run_id         = [IO.Path]::GetFileName($RunDirectory.Path)
+        started_at     = $StartedAt
+        finished_at    = $FinishedAt
+        pds_revision   = $Revision
+        host           = $HostIdentity
+        scope          = $Scope
+        policy         = [pscustomobject]@{ id = $policy.id; revision = $policy.revision; digest = $digest }
+        providers      = @($normalized.providers)
+        checks         = @($normalized.checks)
+        policy_outcome = $normalized.policy_outcome
+    }
+    Write-PdsSecurityAssessmentReport -RunDirectory $RunDirectory -Report $report -JqExecutable $JqExecutable
+}

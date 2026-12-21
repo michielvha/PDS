@@ -8,6 +8,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Reports.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsManagement.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsPolicyTools.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsAssessment.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -550,8 +551,8 @@ Describe 'PDS HardeningKitty audit evidence' {
     }
 
     It 'runs the verified signed machine list in audit mode and preserves the exact native rule inventory' -Skip:(-not $IsWindows) {
-        $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
-        $matrix = Get-Content -LiteralPath (Join-Path (Get-PdsSecurityDataDirectory) 'support-matrix.json') -Raw | ConvertFrom-Json
+        $sourceDirectory = Get-PdsSecurityDataDirectory
+        $matrix = Get-Content -LiteralPath (Join-Path $sourceDirectory 'support-matrix.json') -Raw | ConvertFrom-Json
         $operatingSystem = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
         $release = switch ($operatingSystem.BuildNumber) {
             '20348' { '2022' }
@@ -566,17 +567,26 @@ Describe 'PDS HardeningKitty audit evidence' {
             $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-data'
             $module = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-module'
             $lists = New-PdsSecurityRunDirectory -Directory $module -Name 'lists'
-            $outputDirectory = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-output'
+            $reportRun = New-PdsSecurityRunDirectory -Directory $directory -Name 'native-machine-report'
+            $native = New-PdsSecurityRunDirectory -Directory $reportRun -Name 'native'
+            $outputDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'hardeningkitty'
+            $pdsDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'pds'
+            $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-tools'
             try {
-                Write-PdsSecurityArtifact -Directory $data -Name 'source-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+                foreach ($name in @('source-lock.json', 'controls.json', 'support.jq', 'assessment-common.jq', 'assessment-policy.jq', 'compare-assessments.jq')) {
+                    Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $sourceDirectory $name)))
+                }
                 $script:SecurityAuditFixtureData = $data.Path
                 Mock Get-PdsSecurityDataDirectory { $script:SecurityAuditFixtureData }
                 Save-PdsSecurityReleaseAsset -Id hardeningkitty -SourcePath 'HardeningKitty.psm1' -Destination $module -Confirm:$false | Out-Null
                 foreach ($path in @('lists/hardeningkitty_lists_manifest.psd1', 'lists/hardeningkitty_lists_manifest.psd1.p7s', $list.path)) {
                     Save-PdsSecurityReleaseAsset -Id hardeningkitty -SourcePath $path -Destination $lists -Confirm:$false | Out-Null
                 }
+                $startedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
                 $before = Get-PdsSecurityWindowsControlEvidence
-                $report = Invoke-PdsSecurityHardeningKittyAudit -Source $module -Lists $lists -List $list -OutputDirectory $outputDirectory
+                $candidate = [pscustomobject]@{ profile = $provider.profile; native_content = $provider.content_by_release.$release }
+                $hkProvider = Get-PdsSecurityHardeningKittyProvider -Source $module -Lists $lists -Candidate $candidate -Directory $outputDirectory
+                $report = [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $outputDirectory -Name 'normalized.json')) | ConvertFrom-Json -ErrorAction Stop
                 $after = Get-PdsSecurityWindowsControlEvidence
                 ($after.native | ConvertTo-Json -Depth 10 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 10 -Compress)
                 $report.native_list_verified | Should -BeTrue
@@ -590,9 +600,50 @@ Describe 'PDS HardeningKitty audit evidence' {
                 (Test-Path -LiteralPath (Join-Path $outputDirectory.Path 'normalized.json')) | Should -BeTrue
                 (Test-Path -LiteralPath (Join-Path $outputDirectory.Path 'report.csv')) | Should -BeTrue
                 Get-Module HardeningKitty | Should -BeNullOrEmpty
+                # The hosted Datacenter edition is recorded as observed. The
+                # native fixture reconciles an explicit source-bound policy
+                # without claiming that the Standard profile is qualified.
+                $hostIdentity = [pscustomobject]@{
+                    id = 'native-machine-fixture'; family = 'windows'; release = $release; architecture = 'x64';
+                    edition = (Get-PdsSecurityWindowsHostInfo).CurrentVersion.EditionID; role = 'server'
+                }
+                $pdsProvider = Get-PdsSecurityWindowsPdsProvider -Directory $pdsDirectory -Role 'server'
+                $providers = @($pdsProvider, $hkProvider)
+                $rules = @(
+                    foreach ($observedProvider in $providers) {
+                        foreach ($check in $observedProvider.checks) {
+                            [pscustomobject]@{ provider = $observedProvider.id; id = $check.id; selected = $true;
+                                required = $observedProvider.id -ceq 'pds'; expected = $check.expected
+                            }
+                        }
+                    }
+                )
+                $policy = [pscustomobject]@{
+                    schema_version = 1; id = 'native-machine-fixture'; revision = '1'
+                    target    = [pscustomobject]@{ family = $hostIdentity.family; release = $hostIdentity.release; architecture = $hostIdentity.architecture;
+                        edition = $hostIdentity.edition; role = $hostIdentity.role
+                    }
+                    providers = @($providers | ForEach-Object { [pscustomobject]@{ id = $_.id; profile = $_.profile; version = $_.source_version; digest = $_.content_digest } })
+                    rules     = $rules
+                }
+                $resolved = [pscustomobject]@{ policy = $policy; exceptions = @() }
+                Write-PdsSecurityArtifact -Directory $native -Name 'resolved-policy.json' -Content ([Text.Encoding]::UTF8.GetBytes(($resolved | ConvertTo-Json -Depth 100 -Compress)))
+                $jq = Join-Path $tools.Path (Save-PdsSecurityReleaseAsset -Id 'jq-windows-x64' -Destination $tools -Confirm:$false)
+                $finishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                $saved = Complete-PdsSecurityAssessmentReport -RunDirectory $reportRun -Resolved $resolved -HostIdentity $hostIdentity -Scope (Get-PdsSecurityScope) -Providers $providers -JqExecutable $jq -Revision 'native-fixture' -StartedAt $startedAt -FinishedAt $finishedAt
+                $combined = (Read-PdsSecurityAssessmentReport -Path $saved -JqExecutable $jq).Report
+                $combined.host.edition | Should -BeExactly $hostIdentity.edition
+                $combined.checks.Count | Should -Be ($list.inventory_count + 3)
+                ($combined.providers | Where-Object id -EQ 'hardeningkitty').outcome | Should -BeExactly $report.outcome
+                @($combined.artifacts.path) | Should -Contain 'native/pds/observations.json'
+                @($combined.artifacts.path) | Should -Contain 'native/hardeningkitty/report.csv'
             }
             finally {
+                Close-PdsSecurityDirectory -Directory $tools
+                Close-PdsSecurityDirectory -Directory $pdsDirectory
                 Close-PdsSecurityDirectory -Directory $outputDirectory
+                Close-PdsSecurityDirectory -Directory $native
+                Close-PdsSecurityDirectory -Directory $reportRun
                 Close-PdsSecurityDirectory -Directory $lists
                 Close-PdsSecurityDirectory -Directory $module
                 Close-PdsSecurityDirectory -Directory $data
@@ -738,7 +789,7 @@ Describe 'PDS verified Microsoft local policy tool identity' {
                 $proof = Save-PdsSecurityLgpoTool -Destination $online -Confirm:$false
                 $offlineProof = Save-PdsSecurityLgpoTool -Destination $offline -OfflineDirectory $online.Path -Confirm:$false
                 $proof.status | Should -Be 'Valid'
-                $proof.file_version | Should -Match '^3\.0(?:\.|$)'
+                $proof.file_version | Should -BeExactly $pin.file_version
                 $proof.archive_sha256 | Should -Be $pin.archive_sha256
                 $proof.content_sha256 | Should -Be $pin.executable_sha256
                 $proof.signer_sha256 | Should -Be $pin.signer_sha256

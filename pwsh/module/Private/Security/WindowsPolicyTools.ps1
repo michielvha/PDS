@@ -7,7 +7,7 @@ function Get-PdsSecurityLgpoLock {
         $pin = $document.lgpo
         if ($document.schema_version -ne 1 -or $pin.registry -cne 'https://community.chocolatey.org/api/v2/' -or $pin.package -cne 'lgpo' -or
             $pin.version -cne $pin.qualified_package_version -or $pin.version -cnotmatch '^\d+\.\d+\.\d+$' -or
-            $pin.release -cne '3.0' -or $pin.url -cne 'https://download.microsoft.com/download/8/5/C/85C25433-A1B0-4FFA-9429-7E023E7DA8D8/LGPO.zip' -or
+            $pin.release -cne '3.0' -or $pin.file_version -cne '3.0.2004.13001' -or $pin.url -cne 'https://download.microsoft.com/download/8/5/C/85C25433-A1B0-4FFA-9429-7E023E7DA8D8/LGPO.zip' -or
             $pin.executable_member -cne 'LGPO_30/LGPO.exe' -or $pin.archive_bytes -le 0 -or $pin.archive_bytes -gt 8MB -or
             $pin.executable_bytes -le 0 -or $pin.executable_bytes -gt 8MB -or
             $pin.archive_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $pin.executable_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $pin.signer_sha256 -cnotmatch '^[a-f0-9]{64}$') {
@@ -37,7 +37,7 @@ function Get-PdsSecurityLgpoIdentity {
             throw 'Local policy tool Authenticode identity is not verified.'
         }
         $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
-        if ($version.FileVersion -notmatch '^3\.0(?:\.|$)') { throw 'Unexpected local policy tool file version.' }
+        if ($version.FileVersion -cne $pin.file_version) { throw 'Unexpected local policy tool file version.' }
         Assert-PdsSecurityDirectoryCurrent -Directory $Directory
         [pscustomobject]@{
             id             = 'lgpo'
