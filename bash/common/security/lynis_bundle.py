@@ -4,13 +4,12 @@ import argparse
 import io
 import os
 import re
-import stat
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
-from artifacts import TrustedDirectory
+from artifacts import TrustedDirectory, stage_verified_tree, verify_source_tree
 from dependencies import MAX_ASSET_BYTES, load_release_manifest, stage_release_asset
 
 
@@ -72,42 +71,12 @@ def read_bundle(pin, archive_directory):
 
 def stage_bundle(bundle, destination):
     """Create a fresh private tree from the fully verified archive bytes."""
-    with TrustedDirectory(destination, private=True) as parent:
-        root = parent.create_run("lynis")
-    try:
-        for parts in sorted(bundle["directories"] - {()}, key=lambda path: (len(path), path)):
-            with TrustedDirectory(root.path.joinpath(*parts[:-1]), private=True) as directory:
-                with directory.create_run(parts[-1]):
-                    pass
-        for parts, (content, executable) in sorted(bundle["files"].items()):
-            with TrustedDirectory(root.path.joinpath(*parts[:-1]), private=True) as directory:
-                directory.write_new(parts[-1], content, executable=executable)
-        verify_bundle(bundle, root.path)
-        return root
-    except BaseException:
-        root.close()
-        raise
+    return stage_verified_tree(bundle, destination, "lynis", max_file_bytes=MAX_TREE_BYTES)
 
 
 def verify_bundle(bundle, path):
     """Refuse altered file bytes, permissions, unexpected files or directories."""
-    root = Path(path).absolute()
-    directories = bundle["directories"]
-    files = bundle["files"]
-    for parts in directories:
-        expected = {entry[-1] for entry in (*directories, *files) if entry and entry[:-1] == parts}
-        with TrustedDirectory(root.joinpath(*parts), private=True) as directory:
-            if set(os.listdir(directory.fd)) != expected:
-                raise ValueError("Lynis tree differs from the verified release inventory")
-            for entry in files:
-                if entry[:-1] != parts:
-                    continue
-                content, executable = files[entry]
-                actual = directory.read(entry[-1], max_bytes=MAX_TREE_BYTES)
-                info = os.stat(entry[-1], dir_fd=directory.fd, follow_symlinks=False)
-                if actual != content or stat.S_IMODE(info.st_mode) != (0o500 if executable else 0o600):
-                    raise ValueError("Lynis tree file differs from its pinned identity")
-            directory.verify()
+    verify_source_tree(bundle, path, max_file_bytes=MAX_TREE_BYTES)
 
 
 def provision(directory, *, offline=None):

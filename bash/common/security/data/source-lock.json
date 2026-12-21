@@ -131,7 +131,13 @@
           "blob": "bf27ae319647c8462caaaea32bc2e88800033295",
           "sha256": "40e916c3e8b596344af72b1e872efce35ab24304a559f0807111c7d8aa073174"
         }
-      ]
+      ],
+      "archive": {
+        "sha256": "183dcccccbce3e1400a8651b63600858bbf4945aa277ad494e3c50963e952ed8",
+        "files": 422,
+        "directories": 24,
+        "aliases": {}
+      }
     },
     {
       "id": "mscp-27",
@@ -170,7 +176,17 @@
           "blob": "fa35612c8843ba48b4f7a5563ccfcb716382156e",
           "sha256": "1e2bffe644de0d46ec1684e4501055d95a6fd5ce79e4f28e9a0fa2cf75b52c0d"
         }
-      ]
+      ],
+      "archive": {
+        "sha256": "0ddc10d3b41dddf4075683d1bef018157877049739c371a772008d5a78520e8e",
+        "files": 711,
+        "directories": 61,
+        "aliases": {
+          "baselines": "src/mscp/data/baselines",
+          "rules": "src/mscp/data/rules",
+          "schema": "src/mscp/data/schema"
+        }
+      }
     }
   ],
   "unqualified": {

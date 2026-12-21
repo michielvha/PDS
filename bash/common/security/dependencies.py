@@ -43,7 +43,7 @@ class ReleaseAsset:
             raise ValueError("Invalid upstream release identity")
         if not SAFE_ID.fullmatch(self.release) or not re.fullmatch(r"[a-f0-9]{64}", self.sha256):
             raise ValueError("Expected an exact release and SHA-256 pin")
-        if self.source not in ("github-release", "cisofy-release", "github-raw"):
+        if self.source not in ("github-release", "cisofy-release", "github-raw", "github-archive"):
             raise ValueError("Unsupported upstream release source")
         if self.source == "cisofy-release" and self.repository != "CISOfy/lynis":
             raise ValueError("Unexpected CISOfy release repository")
@@ -55,6 +55,9 @@ class ReleaseAsset:
                 raise ValueError("Invalid pinned Git file identity")
             if self.authenticode_sha256 and not re.fullmatch(r"[a-f0-9]{64}", self.authenticode_sha256):
                 raise ValueError("Invalid pinned Authenticode certificate identity")
+        elif self.source == "github-archive":
+            if not re.fullmatch(r"[a-f0-9]{40}", self.commit) or self.source_path or self.blob or self.authenticode_sha256:
+                raise ValueError("Invalid pinned Git source archive identity")
         elif self.commit or self.source_path or self.blob or self.authenticode_sha256:
             raise ValueError("Unexpected Git file identity on a release asset")
         if not SAFE_ID.fullmatch(self.asset_name):
@@ -69,6 +72,8 @@ class ReleaseAsset:
     def url(self):
         if self.source == "github-raw":
             return f"https://raw.githubusercontent.com/{self.repository}/{self.commit}/{self.source_path}"
+        if self.source == "github-archive":
+            return f"https://codeload.github.com/{self.repository}/tar.gz/{self.commit}"
         if self.source == "cisofy-release":
             return f"https://downloads.cisofy.com/lynis/{self.asset_name}"
         return f"https://github.com/{self.repository}/releases/download/{self.release}/{self.asset_name}"
@@ -112,6 +117,14 @@ class ReleaseManifest:
             raise ValueError(f"No independently pinned release asset: {asset_id}")
         return self.assets[asset_id]
 
+    def require_repository_archive(self, source_id):
+        source = self.repositories.get(source_id)
+        if source is None or "archive" not in source:
+            raise ValueError(f"No independently pinned source archive: {source_id}")
+        return ReleaseAsset(id=source_id, repository=source["repository"], release=source["release"],
+                            sha256=source["archive"]["sha256"], filename=f"{source_id}-{source['commit']}.tar.gz",
+                            source="github-archive", commit=source["commit"])
+
 
 def load_release_manifest(data_directory=None):
     """Read the installed source lock from a verified directory."""
@@ -128,7 +141,7 @@ def load_release_manifest(data_directory=None):
         assets[pin.id] = pin
     repositories = {}
     for record in manifest["repositories"]:
-        if (set(record) - {"files"} != {"id", "source", "repository", "release", "commit"}
+        if (set(record) - {"files", "archive"} != {"id", "source", "repository", "release", "commit"}
                 or record["source"] != "github-tag"
                 or not SAFE_ID.fullmatch(record["id"])
                 or not REPOSITORY.fullmatch(record["repository"])
@@ -143,6 +156,13 @@ def load_release_manifest(data_directory=None):
         raise ValueError("Conflicting pinned and unqualified source identities")
     result = ReleaseManifest(assets, repositories, unqualified)
     for source_id, source in repositories.items():
+        if "archive" in source:
+            archive = source["archive"]
+            if (set(archive) != {"sha256", "files", "directories", "aliases"}
+                    or type(archive["files"]) is not int or type(archive["directories"]) is not int
+                    or min(archive["files"], archive["directories"]) <= 0 or not isinstance(archive["aliases"], dict)):
+                raise ValueError("Invalid pinned source archive inventory")
+            result.require_repository_archive(source_id)
         for file in source.get("files", []):
             if set(file) - {"authenticode_sha256"} != {"path", "blob", "sha256"}:
                 raise ValueError("Invalid pinned repository file record")

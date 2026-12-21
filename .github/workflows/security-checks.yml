@@ -77,6 +77,18 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py run-jq "$fixture_dir" --version
           echo "PDS_SECURITY_TOOL_DIRECTORY=$fixture_dir" >> "$GITHUB_ENV"
+      - name: Verify the release-matched mSCP source tree
+        if: matrix.system == 'Darwin'
+        shell: bash
+        env:
+          EXPECTED_RELEASE: ${{ matrix.release }}
+        run: |
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp.XXXXXX")"
+          fixture_dir="$(cd "$fixture_dir" && pwd -P)"
+          offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-offline.XXXXXX")"
+          offline_dir="$(cd "$offline_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "mscp-$EXPECTED_RELEASE" "$fixture_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "mscp-$EXPECTED_RELEASE" "$offline_dir" --offline "$fixture_dir"
       - name: Qualify the pinned Lynis release
         shell: bash
         run: |

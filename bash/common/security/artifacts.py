@@ -208,6 +208,45 @@ class TrustedDirectory:
             os.fsync(self.fd)
 
 
+def stage_verified_tree(bundle, destination, name, *, max_file_bytes):
+    """Materialize an already verified regular-file source tree privately."""
+    with TrustedDirectory(destination, private=True) as parent:
+        root = parent.create_run(name)
+    try:
+        for parts in sorted(bundle["directories"] - {()}, key=lambda path: (len(path), path)):
+            with TrustedDirectory(root.path.joinpath(*parts[:-1]), private=True) as directory:
+                with directory.create_run(parts[-1]):
+                    pass
+        for parts, (content, executable) in sorted(bundle["files"].items()):
+            with TrustedDirectory(root.path.joinpath(*parts[:-1]), private=True) as directory:
+                directory.write_new(parts[-1], content, executable=executable)
+        verify_source_tree(bundle, root.path, max_file_bytes=max_file_bytes)
+        return root
+    except BaseException:
+        root.close()
+        raise
+
+
+def verify_source_tree(bundle, path, *, max_file_bytes):
+    """Refuse altered file bytes, permissions, unexpected files or directories."""
+    root = Path(path).absolute()
+    directories, files = bundle["directories"], bundle["files"]
+    for parts in directories:
+        expected = {entry[-1] for entry in (*directories, *files) if entry and entry[:-1] == parts}
+        with TrustedDirectory(root.joinpath(*parts), private=True) as directory:
+            if set(os.listdir(directory.fd)) != expected:
+                raise ValueError("Source tree differs from the verified release inventory")
+            for entry in files:
+                if entry[:-1] != parts:
+                    continue
+                content, executable = files[entry]
+                actual = directory.read(entry[-1], max_bytes=max_file_bytes)
+                info = os.stat(entry[-1], dir_fd=directory.fd, follow_symlinks=False)
+                if actual != content or stat.S_IMODE(info.st_mode) != (0o500 if executable else 0o600):
+                    raise ValueError("Source tree file differs from its pinned identity")
+            directory.verify()
+
+
 class OperationLock:
     """Acquire an existing, trusted host coordination lock without modifying it."""
 

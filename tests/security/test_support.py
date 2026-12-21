@@ -557,6 +557,46 @@ class ReleasePinTests(unittest.TestCase):
                 scap_runtime.installed_scanner_pin(unqualified)
             query.assert_not_called()
 
+    def test_pinned_mscp_source_tree_materializes_only_verified_directory_aliases(self):
+        import mscp_bundle
+        from artifacts import stage_verified_tree, verify_source_tree
+        from dependencies import ReleaseManifest
+        commit = "c" * 40
+        root = "macos_security-" + commit
+        blob = hashlib.sha1(f"blob {len(self.content)}\0".encode() + self.content, usedforsecurity=False).hexdigest()
+
+        def fixture(target):
+            memory = io.BytesIO()
+            with tarfile.open(fileobj=memory, mode="w:gz") as archive:
+                for path in (root, root + "/src", root + "/src/rules"):
+                    member = tarfile.TarInfo(path)
+                    member.type = tarfile.DIRTYPE
+                    archive.addfile(member)
+                member = tarfile.TarInfo(root + "/src/rules/fixture.yaml")
+                member.size = len(self.content)
+                archive.addfile(member, io.BytesIO(self.content))
+                alias = tarfile.TarInfo(root + "/rules")
+                alias.type, alias.linkname = tarfile.SYMTYPE, target
+                archive.addfile(alias)
+            content = memory.getvalue()
+            source = {"id": "mscp-27", "source": "github-tag", "repository": "usnistgov/macos_security", "release": "v1",
+                      "commit": commit, "files": [{"path": "src/rules/fixture.yaml", "blob": blob, "sha256": hashlib.sha256(self.content).hexdigest()}],
+                      "archive": {"sha256": hashlib.sha256(content).hexdigest(), "files": 2, "directories": 3, "aliases": {"rules": "src/rules"}}}
+            manifest = ReleaseManifest({}, {"mscp-27": source}, {})
+            pin = manifest.require_repository_archive("mscp-27")
+            (self.offline / pin.asset_name).write_bytes(content)
+            return manifest
+
+        manifest = fixture("src/rules")
+        bundle = mscp_bundle.read_bundle(manifest, "mscp-27", self.offline)
+        with stage_verified_tree(bundle, self.destination, "mscp-27", max_file_bytes=mscp_bundle.MAX_TREE_BYTES) as tree:
+            target = tree.path / "rules/fixture.yaml"
+            self.assertFalse(target.parent.is_symlink())
+            self.assertEqual(self.content, target.read_bytes())
+            verify_source_tree(bundle, tree.path, max_file_bytes=mscp_bundle.MAX_TREE_BYTES)
+        with self.assertRaisesRegex(ValueError, "verified Git tree"):
+            mscp_bundle.read_bundle(fixture("../../outside"), "mscp-27", self.offline)
+
     def test_manifest_updater_discovers_every_release_identity(self):
         import re
         manifest = (SECURITY_ROOT / "data/source-lock.json").read_text()
