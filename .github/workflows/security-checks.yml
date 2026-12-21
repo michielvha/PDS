@@ -207,6 +207,7 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_linux_remediation.py -v
           python3 -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
           python3 -B -m unittest discover -s tests/security -p test_report_storage.py -v
+          python3 -B -m unittest discover -s tests/security -p test_macos_management.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 
   debian-package-identities:

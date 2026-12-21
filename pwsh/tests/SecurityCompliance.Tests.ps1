@@ -6,6 +6,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsControls.ps1')
     . (Join-Path $script:SecurityRoot 'HardeningKitty.ps1')
     . (Join-Path $script:SecurityRoot 'Reports.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsManagement.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -670,5 +671,51 @@ Describe 'PDS completed Windows assessment evidence' {
             }
         }
         finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+}
+
+Describe 'PDS independent Windows policy ownership evidence' {
+    It 'retains known domain membership and refuses to infer local setting ownership' {
+        Mock Get-PdsSecurityDomainJoinState { 'domain' }
+        Mock Get-PdsSecurityWindowsProductType { 3 }
+        Mock Get-PdsSecurityMdmRegistrationState { throw 'unsupported client API' }
+        $result = Get-PdsSecurityWindowsManagementEvidence
+        $result.domain_join | Should -Be 'domain'
+        $result.mdm | Should -Be 'unsupported_server'
+        $result.ownership | Should -Be 'unknown'
+    }
+
+    It 'reports MDM registration without claiming ownership of every control' {
+        Mock Get-PdsSecurityDomainJoinState { 'workgroup' }
+        Mock Get-PdsSecurityWindowsProductType { 1 }
+        Mock Get-PdsSecurityMdmRegistrationState { $true }
+        $result = Get-PdsSecurityWindowsManagementEvidence
+        $result.domain_join | Should -Be 'workgroup'
+        $result.mdm | Should -Be 'registered'
+        $result.ownership | Should -Be 'unknown'
+    }
+
+    It 'compiles the read-only local join and MDM registration APIs' {
+        Initialize-PdsSecurityNativeDevicePolicy
+        ('Pds.Security.NativeDevicePolicy' -as [type]) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'independently observes native local join, active firewall and persistent firewall policy' -Skip:(-not $IsWindows) {
+        $management = Get-PdsSecurityWindowsManagementEvidence
+        $computerSystem = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+        if ($computerSystem.PartOfDomain) { $management.domain_join | Should -Be 'domain' }
+        else { @('workgroup', 'unjoined') | Should -Contain $management.domain_join }
+        $management.mdm | Should -Be 'unsupported_server'
+        $management.ownership | Should -Be 'unknown'
+        $firewall = @(Get-PdsSecurityFirewallLocalEvidence)
+        $firewall.Count | Should -Be 3
+        foreach ($profile in $firewall) {
+            $effective = Get-NetFirewallProfile -PolicyStore ActiveStore -Name $profile.name -ErrorAction Stop
+            $local = Get-NetFirewallProfile -PolicyStore PersistentStore -Name $profile.name -ErrorAction Stop
+            $profile.effective | Should -Be ([string]$effective.Enabled -eq 'True')
+            if ([string]$local.Enabled -eq 'NotConfigured') { $profile.local | Should -BeNullOrEmpty }
+            else { $profile.local | Should -Be ([string]$local.Enabled -eq 'True') }
+            $profile.ownership | Should -Be 'unknown'
+        }
     }
 }

@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 import lynis_audit
+import macos_management
 import native_controls
 import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
@@ -53,6 +54,8 @@ def collect_pds(host, directory, ssh_scope):
         raise ValueError("Unsupported PDS control catalogue")
     controls = {item["id"]: item for item in catalogue["controls"]}
     evidence = native_controls.collect(ssh_scope, controls=controls)
+    if host["family"] == "macos":
+        evidence["native"]["management"] = macos_management.collect()
     directory.write_new("observations.json", encoded(evidence["native"]))
     checks = [{**check, "evidence": "native/pds/observations.json"} for check in evidence["checks"]]
     expected_ids = {item["id"] for item in controls.values() if item["platform"] == host["family"]}
