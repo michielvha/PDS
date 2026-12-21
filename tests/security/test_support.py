@@ -346,6 +346,13 @@ class ReleasePinTests(unittest.TestCase):
         with lynis_bundle.stage_bundle(bundle, self.destination) as directory:
             self.assertEqual("lynis", directory.path.name)
         lynis_bundle.verify_bundle(bundle, self.destination / "lynis")
+        self.dependencies.stage_release_asset(pin, self.destination, offline=self.offline)
+        from types import SimpleNamespace
+        manifest = SimpleNamespace(require_asset=lambda _: pin)
+        with patch.object(lynis_bundle, "load_release_manifest", return_value=manifest), patch.object(lynis_bundle.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=pin.release + "\n", stderr="")) as execute:
+            self.assertEqual(pin.release, lynis_bundle.qualify_version(self.destination))
+            self.assertEqual(["/bin/sh", "./lynis", "--usecwd", "--version"], execute.call_args.args[0])
+            self.assertEqual(self.destination / "lynis", execute.call_args.kwargs["cwd"])
         alias = self.destination / "lynis/db/languages/en-US"
         self.assertFalse(alias.is_symlink())
         self.assertEqual(b"verified translation", alias.read_bytes())

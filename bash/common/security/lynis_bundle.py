@@ -136,12 +136,13 @@ def qualify_version(directory):
         verify_bundle(bundle, trusted.path)
         trusted.verify()
         result = subprocess.run(
-            ["/bin/sh", "./lynis", "show", "version"], cwd=trusted.path,
+            ["/bin/sh", "./lynis", "--usecwd", "--version"], cwd=trusted.path,
             env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"},
             capture_output=True, text=True, timeout=30, check=False,
         )
         if result.returncode or result.stdout.strip() != pin.release:
-            raise ValueError("Lynis version query did not match the pinned release")
+            diagnostic = (result.stderr or result.stdout).strip().replace("\n", " ")[:300]
+            raise ValueError(f"Lynis version query did not match the pinned release (exit {result.returncode}): {diagnostic}")
     return pin.release
 
 
