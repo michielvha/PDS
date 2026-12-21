@@ -5,6 +5,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Dependencies.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsControls.ps1')
     . (Join-Path $script:SecurityRoot 'HardeningKitty.ps1')
+    . (Join-Path $script:SecurityRoot 'Reports.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -592,6 +593,79 @@ Describe 'PDS HardeningKitty audit evidence' {
                 Close-PdsSecurityDirectory -Directory $outputDirectory
                 Close-PdsSecurityDirectory -Directory $lists
                 Close-PdsSecurityDirectory -Directory $module
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+}
+
+Describe 'PDS completed Windows assessment evidence' {
+    It 'computes deterministic SHA-256 identities from the exact artifact bytes' {
+        Get-PdsSecurityByteDigest -Content ([Text.Encoding]::UTF8.GetBytes('abc')) | Should -BeExactly 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    }
+
+    It 'seals private evidence, compares verified saved reports and refuses changed native bytes' -Skip:(-not $IsWindows) {
+        $source = Get-PdsSecurityDataDirectory
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'report-data'
+            $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'report-tools'
+            $beforeRun = New-PdsSecurityRunDirectory -Directory $directory -Name 'before-report'
+            $afterRun = New-PdsSecurityRunDirectory -Directory $directory -Name 'after-report'
+            try {
+                foreach ($name in @('source-lock.json', 'support.jq', 'assessment-common.jq', 'compare-assessments.jq')) {
+                    Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $source $name)))
+                }
+                $script:SecurityReportFixtureData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecurityReportFixtureData }
+                $tool = Save-PdsSecurityReleaseAsset -Id 'jq-windows-x64' -Destination $tools -Confirm:$false
+                $jq = Join-Path $tools.Path $tool
+                $digest = 'a' * 64
+                $reportPaths = @()
+                foreach ($run in @($beforeRun, $afterRun)) {
+                    $native = New-PdsSecurityRunDirectory -Directory $run -Name 'native' -Confirm:$false
+                    try {
+                        $observed = $run.Path -ceq $afterRun.Path
+                        $outcome = if ($observed) { 'satisfied' } else { 'unsatisfied' }
+                        $assessment = if ($observed) { 'pass' } else { 'fail' }
+                        Write-PdsSecurityArtifact -Directory $native -Name 'pds.json' -Content ([Text.Encoding]::UTF8.GetBytes('private-native-evidence'))
+                        $report = [pscustomobject]@{
+                            schema_version = 1
+                            run_id         = [IO.Path]::GetFileName($run.Path)
+                            started_at     = '2026-12-19T10:00:00Z'
+                            finished_at    = '2026-12-19T10:01:00Z'
+                            pds_revision   = 'fixture'
+                            host           = [pscustomobject]@{ id = 'windows-fixture'; family = 'windows'; release = '2022'; edition = 'Standard'; architecture = 'x64'; role = 'server' }
+                            scope          = [pscustomobject]@{ kind = 'machine'; principal = $null; privilege = 'elevated' }
+                            policy         = [pscustomobject]@{ id = 'fixture'; revision = '1'; digest = $digest }
+                            providers      = @([pscustomobject]@{ id = 'pds'; version = '1'; profile = 'server'; content_digest = $digest; outcome = $outcome; coverage = 'complete' })
+                            checks         = @([pscustomobject]@{
+                                    provider = 'pds'; id = 'windows.firewall-enabled'; assessment = $assessment; remediation = 'manual'; selected = $true;
+                                    required = $true; excluded = $false; waiver = $null; expected = $true; observed = $observed; evidence = 'native/pds.json'
+                                })
+                            policy_outcome = $outcome
+                        }
+                        $reportPaths += Write-PdsSecurityAssessmentReport -RunDirectory $run -Report $report -JqExecutable $jq
+                    }
+                    finally { Close-PdsSecurityDirectory -Directory $native }
+                }
+                $loaded = Read-PdsSecurityAssessmentReport -Path $reportPaths[0] -JqExecutable $jq
+                $loaded.Report.artifacts.Count | Should -Be 1
+                $loaded.Content | Should -Not -Match 'private-native-evidence'
+                $difference = Compare-PdsSecurityAssessmentReportInternal -Before $reportPaths[0] -After $reportPaths[1] -JqExecutable $jq
+                $difference.comparison | Should -Be 'comparable'
+                $difference.changes[0].change | Should -Be 'resolved_finding'
+                $artifact = Join-Path $beforeRun.Path 'native/pds.json'
+                [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('changed-fixture'))
+                { Read-PdsSecurityAssessmentReport -Path $reportPaths[0] -JqExecutable $jq } | Should -Throw
+                [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('private-native-evidence'))
+                { Read-PdsSecurityAssessmentReport -Path $reportPaths[0] -JqExecutable $jq } | Should -Not -Throw
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $afterRun
+                Close-PdsSecurityDirectory -Directory $beforeRun
+                Close-PdsSecurityDirectory -Directory $tools
                 Close-PdsSecurityDirectory -Directory $data
             }
         }
