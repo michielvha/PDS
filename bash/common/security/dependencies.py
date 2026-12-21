@@ -4,9 +4,15 @@ Acquiring a release verifies its published bytes. Platform qualification and
 permission to execute a tool are separate checks made by the provider adapter.
 """
 
+import argparse
 import hashlib
 import json
+import os
+import platform
 import re
+import stat
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -140,7 +146,7 @@ def load_release_manifest(data_directory=None):
     return result
 
 
-def stage_release_asset(pin, destination, *, offline=None):
+def stage_release_asset(pin, destination, *, offline=None, executable=False):
     """Copy verified release bytes into a private directory without execution.
 
     The caller selects a pin from the package's trusted manifest. A supplied
@@ -155,5 +161,91 @@ def stage_release_asset(pin, destination, *, offline=None):
             content = response.read(MAX_ASSET_BYTES + 1)
     verified = pin.verify(content)
     with TrustedDirectory(destination, private=True) as directory:
-        directory.write_new(pin.asset_name, verified)
+        directory.write_new(pin.asset_name, verified, executable=executable)
     return pin.asset_name
+
+
+def platform_jq_pin():
+    system = platform.system()
+    machine = platform.machine()
+    platform_ids = {
+        ("Linux", "x86_64"): "jq-linux-amd64",
+        ("Linux", "aarch64"): "jq-linux-arm64",
+        ("Linux", "arm64"): "jq-linux-arm64",
+        ("Darwin", "x86_64"): "jq-macos-x64",
+        ("Darwin", "arm64"): "jq-macos-arm64",
+    }
+    asset_id = platform_ids.get((system, machine))
+    if asset_id is None:
+        raise ValueError(f"Unsupported JSON tool platform: {system} {machine}")
+    return load_release_manifest().require_asset(asset_id)
+
+
+def stage_platform_jq(destination, *, offline=None):
+    pin = platform_jq_pin()
+    with TrustedDirectory(destination, private=True) as directory:
+        try:
+            content = directory.read(pin.asset_name, max_bytes=MAX_ASSET_BYTES)
+        except FileNotFoundError:
+            pass
+        else:
+            pin.verify(content)
+            info = os.stat(pin.asset_name, dir_fd=directory.fd, follow_symlinks=False)
+            if stat.S_IMODE(info.st_mode) != 0o500:
+                raise ValueError("Pinned jq executable has unsafe permissions")
+            directory.verify()
+            return pin.asset_name
+    return stage_release_asset(pin, destination, offline=offline, executable=True)
+
+def run_verified_jq(directory_path, arguments):
+    """Verify the local binary again and execute that identity directly."""
+    pin = platform_jq_pin()
+    with TrustedDirectory(directory_path, private=True) as directory:
+        descriptor = directory.open_input(pin.asset_name)
+        try:
+            before = os.fstat(descriptor)
+            with os.fdopen(os.dup(descriptor), "rb") as stream:
+                pin.verify(stream.read(MAX_ASSET_BYTES + 1))
+            after = os.fstat(descriptor)
+            current = os.stat(pin.asset_name, dir_fd=directory.fd, follow_symlinks=False)
+            if (before.st_mtime_ns, before.st_size, before.st_mode) != (after.st_mtime_ns, after.st_size, after.st_mode):
+                raise ValueError("Pinned jq executable changed during verification")
+            if (current.st_dev, current.st_ino) != (after.st_dev, after.st_ino):
+                raise ValueError("Pinned jq executable was replaced")
+            if stat.S_IMODE(before.st_mode) != 0o500 or not stat.S_ISREG(before.st_mode):
+                raise ValueError("Pinned jq executable has unsafe permissions")
+            directory.verify()
+            executable = str(directory.path / pin.asset_name)
+            environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+            if os.execve in os.supports_fd:
+                os.execve(descriptor, [executable, *arguments], environment)
+            return subprocess.run([executable, *arguments], env=environment, check=False).returncode
+        finally:
+            os.close(descriptor)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Explicit acquisition and execution of PDS's pinned JSON tool")
+    operations = parser.add_subparsers(dest="operation", required=True)
+    install = operations.add_parser("stage-jq")
+    install.add_argument("destination")
+    install.add_argument("--offline")
+    run = operations.add_parser("run-jq")
+    run.add_argument("directory")
+    run.add_argument("arguments", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    try:
+        if options.operation == "stage-jq":
+            print(stage_platform_jq(options.destination, offline=options.offline))
+            return 0
+        arguments = options.arguments
+        if arguments and arguments[0] == "--":
+            arguments = arguments[1:]
+        return run_verified_jq(options.directory, arguments)
+    except (OSError, ValueError) as error:
+        print(f"PDS security dependency: {error}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

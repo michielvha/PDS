@@ -68,8 +68,15 @@ jobs:
             source /etc/os-release
             test "$VERSION_ID" = "$EXPECTED_RELEASE"
           fi
-          python3 --version
-          jq --version
+          /usr/bin/python3 --version
+      - name: Acquire the verified JSON dependency
+        shell: bash
+        run: |
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-jq.XXXXXX")"
+          fixture_dir="$(cd "$fixture_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$fixture_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/dependencies.py run-jq "$fixture_dir" --version
+          echo "PDS_SECURITY_TOOL_DIRECTORY=$fixture_dir" >> "$GITHUB_ENV"
       - name: Run read-only policy and disposable artifact fixtures
         shell: bash
         run: |
@@ -96,7 +103,6 @@ jobs:
           $operatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
           $expected = if ($env:RUNNER_OS -eq 'Windows' -and '${{ matrix.runner }}' -eq 'windows-2022') { '20348' } else { '26100' }
           if ($operatingSystem.BuildNumber -ne $expected) { throw 'Unexpected Windows build.' }
-          Get-Command jq -ErrorAction Stop | Select-Object Name, Version
       - uses: vhco-pro/pwsh-ci-action@c03922ad66d0e68bc8d63dcb1fff5ad82673b2f7 # v0.1.2
         with:
           module-manifest: pwsh/module/PDS.psm1

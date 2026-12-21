@@ -129,6 +129,32 @@ class SupportTests(unittest.TestCase):
         policy["rules"][0]["provider"] = "unavailable-provider"
         self.assertEqual(2, self.resolve(policy).returncode)
 
+    def test_profile_discovery_does_not_execute_path_supplied_json_tools(self):
+        fake = self.directory / "jq"
+        sentinel = self.directory / "executed"
+        fake.write_text(f"#!/bin/sh\ntouch '{sentinel}'\nexit 99\n")
+        fake.chmod(0o700)
+        environment = os.environ.copy()
+        environment["PATH"] = str(self.directory) + os.pathsep + environment["PATH"]
+        environment["PDS_SECURITY_TOOL_DIRECTORY"] = str(self.directory)
+        host_path = self.write_json("host.json", ubuntu_host())
+        result = subprocess.run(["bash", "-c", 'source "$1"; pds_security_profiles "$2"', "pds-security-test", str(LIBRARY), host_path],
+                                env=environment, capture_output=True, text=True, check=False)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(4, len(json.loads(result.stdout)))
+        self.assertFalse(sentinel.exists())
+        policy_path = self.write_json("policy.json", ubuntu_policy())
+        result = subprocess.run(["bash", "-c", 'source "$1"; pds_security_resolve_policy "$2" "$3"', "pds-security-test", str(LIBRARY), policy_path, host_path],
+                                env=environment, capture_output=True, text=True, check=False)
+        self.assertEqual(3, result.returncode, result.stderr)
+        self.assertFalse(sentinel.exists())
+        link = self.directory / "linked-policy.json"
+        link.symlink_to(policy_path)
+        result = subprocess.run(["bash", "-c", 'source "$1"; pds_security_resolve_policy "$2" "$3"', "pds-security-test", str(LIBRARY), str(link), host_path],
+                                env=environment, capture_output=True, text=True, check=False)
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertFalse(sentinel.exists())
+
     def test_native_scope_identifies_machine_and_selected_user(self):
         machine = self.run_function("pds_security_scope")
         self.assertEqual(0, machine.returncode, machine.stderr)
@@ -291,6 +317,20 @@ class ReleasePinTests(unittest.TestCase):
         pinned = archive_with_entries([(native_content["archive_member"], data), (native_content["archive_member"], data)])
         with self.assertRaisesRegex(ValueError, "exactly one"):
             scap_content.stage_datastream(pinned, native_content, self.offline, self.destination)
+
+    def test_verified_jq_dispatch_rejects_replaced_executable_before_execution(self):
+        pin = self.dependencies.platform_jq_pin()
+        candidate = self.destination / pin.asset_name
+        candidate.write_bytes(b"not a verified executable")
+        candidate.chmod(0o500)
+        result = subprocess.run([sys.executable, "-B", str(SECURITY_ROOT / "dependencies.py"), "run-jq", str(self.destination), "--version"],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(3, result.returncode, result.stderr)
+        self.assertIn("pinned SHA-256", result.stderr)
+        with patch.object(self.dependencies, "urlopen", side_effect=AssertionError("setup must not replace an invalid existing binary")):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                self.dependencies.stage_platform_jq(self.destination)
+        self.assertEqual(b"not a verified executable", candidate.read_bytes())
 
     def test_manifest_updater_discovers_every_release_identity(self):
         import re

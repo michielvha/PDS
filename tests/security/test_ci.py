@@ -13,6 +13,10 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertEqual({"contents": "read"}, workflow["permissions"])
         unix = workflow["jobs"]["unix-native"]["strategy"]["matrix"]["include"]
         self.assertEqual({"ubuntu-22.04", "ubuntu-24.04", "macos-26", "macos-26-intel", "xcode-27"}, {case["runner"] for case in unix})
+        acquisition = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Acquire the verified JSON dependency")
+        self.assertIn("dependencies.py stage-jq", acquisition["run"])
+        self.assertIn("dependencies.py run-jq", acquisition["run"])
+        self.assertIn("PDS_SECURITY_TOOL_DIRECTORY=", acquisition["run"])
         windows = workflow["jobs"]["windows-native"]["strategy"]["matrix"]["runner"]
         self.assertEqual({"windows-2022", "windows-2025"}, set(windows))
         native_check = next(step for step in workflow["jobs"]["windows-native"]["steps"] if step.get("uses", "").startswith("vhco-pro/pwsh-ci-action@"))

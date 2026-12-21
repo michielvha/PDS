@@ -162,7 +162,7 @@ class TrustedDirectory:
                 os.rmdir(name, dir_fd=self.fd)
             raise
 
-    def _stage(self, content):
+    def _stage(self, content, *, executable=False):
         self.verify()
         temporary = ".pds-" + secrets.token_hex(16)
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
@@ -170,15 +170,17 @@ class TrustedDirectory:
             with os.fdopen(descriptor, "wb") as stream:
                 stream.write(content)
                 stream.flush()
+                if executable:
+                    os.fchmod(stream.fileno(), 0o500)
                 os.fsync(stream.fileno())
             return temporary
         except BaseException:
             os.unlink(temporary, dir_fd=self.fd)
             raise
 
-    def write_new(self, name, content):
+    def write_new(self, name, content, *, executable=False):
         name = _filename(name)
-        temporary = self._stage(content)
+        temporary = self._stage(content, executable=executable)
         try:
             self.verify()
             # An atomic link creates the final name only if it is absent. In

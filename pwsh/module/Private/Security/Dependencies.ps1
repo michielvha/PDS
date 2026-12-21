@@ -151,3 +151,32 @@ function Save-PdsSecurityReleaseAsset {
     Write-PdsSecurityArtifact -Directory $Destination -Name $pin.filename -Content $content
     $pin.filename
 }
+
+function Invoke-PdsSecurityPinnedJq {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$InputJson
+    )
+
+    $pin = Get-PdsSecurityReleasePin -Id 'jq-windows-x64'
+    if (-not [IO.Path]::IsPathRooted($Path) -or [IO.Path]::GetFileName($Path) -cne $pin.filename) {
+        throw 'A pinned Windows jq executable is required.'
+    }
+    $directory = Open-PdsSecurityDirectory -Path ([IO.Path]::GetDirectoryName($Path)) -Private
+    try {
+        $handle = [Pds.Security.NativePath]::OpenInput($Path, $false)
+        try {
+            # Keep the verified file open without write or delete sharing while jq runs.
+            $content = Read-PdsSecurityArtifact -Directory $directory -Name $pin.filename -MaxBytes 512MB
+            Assert-PdsSecurityReleaseContent -Pin $pin -Content $content
+            Assert-PdsSecurityDirectoryCurrent -Directory $directory
+            $OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $result = @($InputJson | & $Path @Arguments)
+            [pscustomobject]@{ Output = $result; ExitCode = $LASTEXITCODE }
+        }
+        finally { $handle.Dispose() }
+    }
+    finally { Close-PdsSecurityDirectory -Directory $directory }
+}

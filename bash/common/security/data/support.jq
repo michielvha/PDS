@@ -43,28 +43,6 @@ def matching_targets($matrix; $host):
         and (if has("edition") then (.edition | index($host.edition)) != null else true end)
     ));
 
-def provider_content($provider; $release; $role):
-    if ($provider | has("content_by_release")) then
-        ($provider.content_by_release[$release] // error("No matching release content")) as $content
-        | ($content | if has("profile_by_role") then
-            . + {native_profile: (.profile_by_role[$role] // error("No matching role benchmark"))} | del(.profile_by_role)
-          else . end) as $resolved
-        | $provider + {native_content: $resolved} | del(.content_by_release)
-    else $provider end;
-
-def provider_source($provider; $lock):
-    ($provider.native_content.source_id // $provider.source_id // null) as $id
-    | if $id == null then $provider
-      else
-        ([ $lock.assets[] | select(.id == $id) | {id, release, sha256} ]
-         + [ $lock.repositories[] | select(.id == $id) | {id, release, commit} ]) as $matches
-        | if ($matches | length) == 1 and ($lock.unqualified | has($id) | not) then
-            $provider + {source_identity: ($matches[0] + {qualification: "required"})}
-          elif ($matches | length) == 0 and ($lock.unqualified | has($id)) then
-            $provider + {source_identity: {id:$id, qualification:"required", reason:$lock.unqualified[$id]}}
-          else error("Unrecognized or ambiguous provider source") end
-      end;
-
 def profiles($matrix; $host):
     if ($host | valid_host | not) then error("Invalid host identity") else
         matching_targets($matrix; $host) as $matches
@@ -78,15 +56,11 @@ def profiles($matrix; $host):
                 release: $host.release,
                 architecture: $host.architecture,
                 role: $role,
-                providers: [$target.providers[] | provider_content(.; $host.release; $role)],
+                providers: $target.providers,
                 qualification: "required"
             } ]
         end
     end;
-
-def describe_profiles($matrix; $host; $lock):
-    if $lock.schema_version != 1 then error("Unsupported source lock schema")
-    else profiles($matrix; $host) | map(.providers |= map(provider_source(.; $lock))) end;
 
 def valid_provider:
     fields(["id", "profile", "version", "digest"]; [])

@@ -204,6 +204,20 @@ function Get-PdsSecurityProfilesInternal {
     }
 }
 
+function Read-PdsSecurityPolicyDocument {
+    param ([Parameter(Mandatory)][string]$Path)
+
+    if (-not [IO.Path]::IsPathRooted($Path)) { throw 'A trusted, absolute policy input path is required.' }
+    $directory = Open-PdsSecurityDirectory -Path ([IO.Path]::GetDirectoryName($Path))
+    try {
+        $content = Read-PdsSecurityArtifact -Directory $directory -Name ([IO.Path]::GetFileName($Path))
+        $text = [Text.Encoding]::UTF8.GetString($content).TrimStart([char]0xFEFF)
+        $text | ConvertFrom-Json -ErrorAction Stop | Out-Null
+        $text
+    }
+    finally { Close-PdsSecurityDirectory -Directory $directory }
+}
+
 function Resolve-PdsSecurityPolicyInternal {
     [CmdletBinding()]
     param (
@@ -214,35 +228,36 @@ function Resolve-PdsSecurityPolicyInternal {
         [string]$Date = ([DateTime]::UtcNow.ToString('yyyy-MM-dd'))
     )
 
-    # The setup/engine layer must supply the independently verified jq executable.
-    # This resolver uses the same jq module as the Bash entry point.
-    if (-not [IO.Path]::IsPathRooted($JqExecutable) -or -not (Test-Path -LiteralPath $JqExecutable -PathType Leaf)) {
-        throw 'A qualified jq executable path is required.'
-    }
-    foreach ($path in @($PolicyPath, $HostPath)) {
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            throw 'The policy and host documents must exist.'
-        }
-    }
     $dataDirectory = Get-PdsSecurityDataDirectory
-    $nativeArguments = @(
-        '-ne', '-L', $dataDirectory,
-        '--slurpfile', 'matrix', (Join-Path $dataDirectory 'support-matrix.json'),
-        '--slurpfile', 'catalogue', (Join-Path $dataDirectory 'controls.json'),
-        '--slurpfile', 'host', $HostPath,
-        '--slurpfile', 'policy', $PolicyPath,
-        '--arg', 'today', $Date
-    )
-    if (-not $ExceptionsPath) {
-        $ExceptionsPath = Join-Path $dataDirectory 'empty-exceptions.json'
+    $directory = Open-PdsSecurityDirectory -Path $dataDirectory
+    $filters = [System.Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeFileHandle]]::new()
+    try {
+        foreach ($name in @('support.jq', 'resolve-policy.jq')) {
+            $filter = Join-Path $directory.Path $name
+            $filters.Add([Pds.Security.NativePath]::OpenInput($filter, $false))
+            Assert-PdsSecurityTrustedAcl -Path $filter
+        }
+        if (-not $ExceptionsPath) { $ExceptionsPath = Join-Path $directory.Path 'empty-exceptions.json' }
+        $documents = [ordered]@{
+            matrix     = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'support-matrix.json')
+            catalogue  = Read-PdsSecurityPolicyDocument -Path (Join-Path $directory.Path 'controls.json')
+            host       = Read-PdsSecurityPolicyDocument -Path $HostPath
+            policy     = Read-PdsSecurityPolicyDocument -Path $PolicyPath
+            exceptions = Read-PdsSecurityPolicyDocument -Path $ExceptionsPath
+            today      = (ConvertTo-Json -InputObject $Date -Compress)
+        }
+        $members = @($documents.GetEnumerator() | ForEach-Object { '"{0}":{1}' -f $_.Key, $_.Value })
+        $payload = '{' + ($members -join ',') + '}'
+        Assert-PdsSecurityDirectoryCurrent -Directory $directory
+        $nativeArguments = @('-ae', '-L', $directory.Path, '-f', (Join-Path $directory.Path 'resolve-policy.jq'))
+        $result = Invoke-PdsSecurityPinnedJq -Path $JqExecutable -Arguments $nativeArguments -InputJson $payload
+        if ($result.ExitCode -ne 0) {
+            throw 'The security policy or exceptions are invalid or incompatible.'
+        }
+        ($result.Output -join "`n") | ConvertFrom-Json -ErrorAction Stop
     }
-    if (-not (Test-Path -LiteralPath $ExceptionsPath -PathType Leaf)) {
-        throw 'The exception document must exist.'
+    finally {
+        foreach ($filter in $filters) { $filter.Dispose() }
+        Close-PdsSecurityDirectory -Directory $directory
     }
-    $nativeArguments += @('--slurpfile', 'exceptions', $ExceptionsPath, '-f', (Join-Path $dataDirectory 'resolve-policy.jq'))
-    $result = & $JqExecutable @nativeArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw 'The security policy or exceptions are invalid or incompatible.'
-    }
-    ($result -join "`n") | ConvertFrom-Json -ErrorAction Stop
 }

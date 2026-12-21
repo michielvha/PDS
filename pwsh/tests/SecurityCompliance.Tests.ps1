@@ -223,7 +223,7 @@ Describe 'PDS security profile and identity contracts' {
         { Get-PdsSecurityScopeResult -OperatorSid $operator -Elevated $true -TargetSid $target -TargetRecord $record -TargetAccessible $false } | Should -Throw
     }
 
-    It 'uses the identical shared policy validator for Windows inputs' -Skip:(-not (Get-Command jq -ErrorAction SilentlyContinue)) {
+    It 'uses the independently verified shared policy validator for Windows inputs' -Skip:(-not $IsWindows) {
         $digest = 'a' * 64
         $hostIdentity = [ordered]@{
             id = 'fixture'; family = 'windows'; release = '25H2'; edition = 'Pro'; architecture = 'x64'; role = 'workstation'
@@ -240,11 +240,46 @@ Describe 'PDS security profile and identity contracts' {
         $policyPath = Join-Path $TestDrive 'policy.json'
         $hostIdentity | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $hostPath -Encoding utf8
         $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
-        $jqExecutable = (Get-Command jq -ErrorAction Stop).Source
-        $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19'
-        $resolved.policy.id | Should -Be 'fixture-policy'
-        $policy.rules[0].expected = 0
-        $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
-        { Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19' } | Should -Throw
+        $source = Get-PdsSecurityDataDirectory
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'policy-data'
+            $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'pinned-tools'
+            $untrusted = New-PdsSecurityRunDirectory -Directory $directory -Name 'substituted-tools'
+            try {
+                foreach ($name in @('source-lock.json', 'support-matrix.json', 'controls.json', 'empty-exceptions.json', 'support.jq', 'resolve-policy.jq')) {
+                    Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $source $name)))
+                }
+                $script:SecurityFixtureData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecurityFixtureData }
+                $name = Save-PdsSecurityReleaseAsset -Id 'jq-windows-x64' -Destination $tools -Confirm:$false
+                $jqExecutable = Join-Path $tools.Path $name
+                $version = Invoke-PdsSecurityPinnedJq -Path $jqExecutable -Arguments @('--version') -InputJson ''
+                $version.ExitCode | Should -Be 0
+                $version.Output[0] | Should -Be 'jq-1.8.2'
+                Write-PdsSecurityArtifact -Directory $untrusted -Name $name -Content ([byte[]](9))
+                { Invoke-PdsSecurityPinnedJq -Path (Join-Path $untrusted.Path $name) -Arguments @('--version') -InputJson '' } | Should -Throw
+                $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19'
+                $resolved.policy.id | Should -Be 'fixture-policy'
+                $exceptionsPath = Join-Path $directory.Path 'exceptions.json'
+                $reason = 'approved ' + [char]0x00E9 + 'vidence'
+                @{ schema_version = 1; exceptions = @(@{
+                        provider = 'pds'; rule_id = 'windows.logon-inactivity'; profile = 'fixture-policy'
+                        reason = $reason; owner = 'operator'; review_by = '2027-01-19'
+                    }) } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $exceptionsPath -Encoding utf8
+                $withException = Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -ExceptionsPath $exceptionsPath -JqExecutable $jqExecutable -Date '2026-12-19'
+                $withException.exceptions[0].reason | Should -Be $reason
+                $withException.exceptions[0].review_by | Should -Be '2027-01-19'
+                $policy.rules[0].expected = 0
+                $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
+                { Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19' } | Should -Throw
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $untrusted
+                Close-PdsSecurityDirectory -Directory $tools
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
     }
 }
