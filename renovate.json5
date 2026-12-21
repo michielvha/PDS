@@ -62,6 +62,17 @@
       ],
       "datasourceTemplate": "deb",
       "versioningTemplate": "deb"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^bash/common/security/data/mscp-(26|27)-requirements\\.txt$/"
+      ],
+      "matchStrings": [
+        "(?m)^(?<depName>[A-Za-z0-9_.-]+)==(?<currentValue>[A-Za-z0-9.+!-]+) --hash=sha256:[a-f0-9]{64}"
+      ],
+      "datasourceTemplate": "pypi",
+      "versioningTemplate": "pep440"
     }
   ],
   "packageRules": [

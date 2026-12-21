@@ -57,10 +57,12 @@ Describe 'PDS independent Windows control assessment' {
             ($result.native.firewall | Where-Object name -EQ $firewallProfile.Name).enabled | Should -Be ([string]$firewallProfile.Enabled -eq 'True')
         }
         $auditpol = Join-Path ([Environment]::GetFolderPath('System')) 'auditpol.exe'
-        $audit = @(& $auditpol /get '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /r | ConvertFrom-Csv)
+        $auditPath = Join-Path $TestDrive 'native-audit-policy.csv'
+        & $auditpol /backup "/file:$auditPath" | Out-Null
         $LASTEXITCODE | Should -Be 0
+        $audit = @(Import-Csv -LiteralPath $auditPath | Where-Object { $_.'Policy Target' -eq 'System' -and $_.'Subcategory GUID' -eq '{0CCE922B-69AE-11D9-BED3-505054503030}' })
         $audit.Count | Should -Be 1
-        $audit[0].'Subcategory GUID' | Should -Be '{0CCE922B-69AE-11D9-BED3-505054503030}'
+        $audit[0].'Setting Value' | Should -Match '^[0-4]$'
         $result.native.process_creation.success | Should -Be (([int]$audit[0].'Setting Value' -band 1) -ne 0)
         $result.native.process_creation.failure | Should -Be (([int]$audit[0].'Setting Value' -band 2) -ne 0)
         @($result.checks | Where-Object assessment -EQ 'error').Count | Should -Be 0

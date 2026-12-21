@@ -597,6 +597,39 @@ class ReleasePinTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verified Git tree"):
             mscp_bundle.read_bundle(fixture("../../outside"), "mscp-27", self.offline)
 
+    def test_mscp_wheel_lock_verifies_exact_version_and_bytes_before_offline_staging(self):
+        import mscp_python
+        from artifacts import TrustedDirectory
+        digest = hashlib.sha256(self.content).hexdigest()
+        lock = f"fixture==1.0 --hash=sha256:{digest}\n".encode()
+        pins = mscp_python.parse_wheel_lock(lock)
+        wheel = self.offline / "fixture-1.0-py3-none-any.whl"
+        wheel.write_bytes(self.content)
+        with TrustedDirectory(self.offline) as source, TrustedDirectory(self.destination, private=True) as destination:
+            mscp_python.verify_wheels(source, pins, destination=destination)
+            self.assertEqual(self.content, destination.read(wheel.name))
+        wheel.write_bytes(b"substituted wheel")
+        with TrustedDirectory(self.offline) as source:
+            with self.assertRaisesRegex(ValueError, "pinned SHA-256"):
+                mscp_python.verify_wheels(source, pins)
+        wheel.rename(self.offline / "fixture-9.9-py3-none-any.whl")
+        with TrustedDirectory(self.offline) as source:
+            with self.assertRaisesRegex(ValueError, "wheel version"):
+                mscp_python.verify_wheels(source, pins)
+        for invalid in (b"fixture==1.0\n", lock + lock):
+            with self.assertRaises(ValueError):
+                mscp_python.parse_wheel_lock(invalid)
+        for release, count in ((26, 2), (27, 29)):
+            data = (SECURITY_ROOT / f"data/mscp-{release}-requirements.txt").read_bytes()
+            locked = mscp_python.parse_wheel_lock(data)
+            self.assertEqual(count, len(locked))
+            import re
+            managers = json.loads((ROOT / "renovate.json5").read_text())["customManagers"]
+            manager = next(manager for manager in managers if any("mscp-(26|27)-requirements" in pattern for pattern in manager["managerFilePatterns"]))
+            pattern = re.sub(r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", manager["matchStrings"][0])
+            discovered = {mscp_python.canonical_package(match["depName"]): match["currentValue"] for match in re.finditer(pattern, data.decode())}
+            self.assertEqual({name: pin["version"] for name, pin in locked.items()}, discovered)
+
     def test_manifest_updater_discovers_every_release_identity(self):
         import re
         manifest = (SECURITY_ROOT / "data/source-lock.json").read_text()

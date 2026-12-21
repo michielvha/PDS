@@ -102,6 +102,28 @@ jobs:
           offline_dir="$(cd "$offline_dir" && pwd -P)"
           /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "mscp-$EXPECTED_RELEASE" "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "mscp-$EXPECTED_RELEASE" "$offline_dir" --offline "$fixture_dir"
+          echo "PDS_MSCP_SOURCE_DIRECTORY=$offline_dir" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: mscp-python
+        if: matrix.system == 'Darwin'
+        with:
+          python-version: '3.14.11'
+          architecture: ${{ matrix.architecture == 'arm64' && 'arm64' || 'x64' }}
+          check-latest: false
+      - name: Verify the native mSCP Python dependency and baseline inventory
+        if: matrix.system == 'Darwin'
+        shell: bash
+        env:
+          EXPECTED_RELEASE: ${{ matrix.release }}
+          PDS_MSCP_PYTHON: ${{ steps.mscp-python.outputs.python-path }}
+        run: |
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-python.XXXXXX")"
+          fixture_dir="$(cd "$fixture_dir" && pwd -P)"
+          offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-python-offline.XXXXXX")"
+          offline_dir="$(cd "$offline_dir" && pwd -P)"
+          "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$fixture_dir"
+          "$PDS_MSCP_PYTHON" -E -s -B bash/common/security/mscp_python.py "mscp-$EXPECTED_RELEASE" "$PDS_MSCP_SOURCE_DIRECTORY" "$offline_dir" --offline "$fixture_dir/wheelhouse"
+          cmp "$fixture_dir/inventory.json" "$offline_dir/inventory.json"
       - name: Qualify the pinned Lynis release
         shell: bash
         run: |
