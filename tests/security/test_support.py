@@ -751,6 +751,18 @@ class ReleasePinTests(unittest.TestCase):
         discovered_hashes = {entry.get("currentDigest") for entry in discovered}
         self.assertTrue(all(asset.sha256 in discovered_hashes for asset in sources.assets.values() if asset.source == "github-release"))
 
+    def test_windows_tool_package_metadata_is_discoverable(self):
+        import re
+        lock_text = (SECURITY_ROOT / "data/windows-tool-lock.json").read_text()
+        lock = json.loads(lock_text)["lgpo"]
+        config = json.loads((ROOT / "renovate.json5").read_text())
+        manager = next(item for item in config["customManagers"] if any("windows-tool-lock" in pattern for pattern in item["managerFilePatterns"]))
+        regex = re.sub(r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", manager["matchStrings"][0])
+        match = re.search(regex, lock_text)
+        self.assertEqual({"registryUrl": lock["registry"], "depName": lock["package"], "currentValue": lock["version"]}, match.groupdict())
+        self.assertEqual("nuget", manager["datasourceTemplate"])
+        self.assertEqual(lock["version"], lock["qualified_package_version"])
+
 
 if __name__ == "__main__":
     unittest.main()

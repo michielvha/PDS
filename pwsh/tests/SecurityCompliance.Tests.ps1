@@ -7,6 +7,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'HardeningKitty.ps1')
     . (Join-Path $script:SecurityRoot 'Reports.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsManagement.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsPolicyTools.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -717,5 +718,42 @@ Describe 'PDS independent Windows policy ownership evidence' {
             else { $firewallProfile.local | Should -Be ([string]$local.Enabled -eq 'True') }
             $firewallProfile.ownership | Should -Be 'unknown'
         }
+    }
+}
+
+Describe 'PDS verified Microsoft local policy tool identity' {
+    It 'verifies the exact signed LGPO executable online and offline without executing it' -Skip:(-not $IsWindows) {
+        $source = Join-Path (Get-PdsSecurityDataDirectory) 'windows-tool-lock.json'
+        $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-data'
+            $online = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-online'
+            $offline = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-offline'
+            $changed = New-PdsSecurityRunDirectory -Directory $directory -Name 'lgpo-changed'
+            try {
+                Write-PdsSecurityArtifact -Directory $data -Name 'windows-tool-lock.json' -Content ([IO.File]::ReadAllBytes($source))
+                $script:SecurityLgpoFixtureData = $data.Path
+                Mock Get-PdsSecurityDataDirectory { $script:SecurityLgpoFixtureData }
+                $pin = Get-PdsSecurityLgpoLock
+                $proof = Save-PdsSecurityLgpoTool -Destination $online -Confirm:$false
+                $offlineProof = Save-PdsSecurityLgpoTool -Destination $offline -OfflineDirectory $online.Path -Confirm:$false
+                $proof.status | Should -Be 'Valid'
+                $proof.file_version | Should -Match '^3\.0(?:\.|$)'
+                $proof.archive_sha256 | Should -Be $pin.archive_sha256
+                $proof.content_sha256 | Should -Be $pin.executable_sha256
+                $proof.signer_sha256 | Should -Be $pin.signer_sha256
+                ($offlineProof | ConvertTo-Json -Compress) | Should -BeExactly ($proof | ConvertTo-Json -Compress)
+                Write-PdsSecurityArtifact -Directory $changed -Name 'LGPO.zip' -Content ([byte[]](9))
+                { Save-PdsSecurityLgpoTool -Destination $directory -OfflineDirectory $changed.Path -Confirm:$false } | Should -Throw
+                Write-Information "Verified LGPO file version $($proof.file_version) and exact signed executable." -InformationAction Continue
+            }
+            finally {
+                Close-PdsSecurityDirectory -Directory $changed
+                Close-PdsSecurityDirectory -Directory $offline
+                Close-PdsSecurityDirectory -Directory $online
+                Close-PdsSecurityDirectory -Directory $data
+            }
+        }
+        finally { Close-PdsSecurityDirectory -Directory $directory }
     }
 }

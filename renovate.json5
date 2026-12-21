@@ -73,6 +73,17 @@
       ],
       "datasourceTemplate": "pypi",
       "versioningTemplate": "pep440"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^bash/common/security/data/windows-tool-lock\\.json$/"
+      ],
+      "matchStrings": [
+        "\"registry\":\\s*\"(?<registryUrl>[^\"\\n]+)\",\\s*\"package\":\\s*\"(?<depName>[^\"\\n]+)\",\\s*\"version\":\\s*\"(?<currentValue>[^\"\\n]+)\""
+      ],
+      "datasourceTemplate": "nuget",
+      "versioningTemplate": "nuget"
     }
   ],
   "packageRules": [

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "lgpo": {
+    "registry": "https://community.chocolatey.org/api/v2/",
+    "package": "lgpo",
+    "version": "1.1.1",
+    "qualified_package_version": "1.1.1",
+    "release": "3.0",
+    "url": "https://download.microsoft.com/download/8/5/C/85C25433-A1B0-4FFA-9429-7E023E7DA8D8/LGPO.zip",
+    "archive_sha256": "cb7159d134a0a1e7b1ed2ada9a3ce8ce8f4de391d14403d55438af824247cc55",
+    "archive_bytes": 531635,
+    "executable_member": "LGPO_30/LGPO.exe",
+    "executable_sha256": "0c97f29543418b30340c4ff5d930d31e6196dd59c2cc74b6b890fa7b90c910c7",
+    "executable_bytes": 481144,
+    "signer_sha256": "b5dc4e58c8afb9688734f6c5cf3ed0d4d89bf8366ace982cc6b6854c480fc82e"
+  }
+}
