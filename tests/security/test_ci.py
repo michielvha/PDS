@@ -13,6 +13,9 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertEqual({"contents": "read"}, workflow["permissions"])
         unix = workflow["jobs"]["unix-native"]["strategy"]["matrix"]["include"]
         self.assertEqual({"ubuntu-22.04", "ubuntu-24.04", "macos-26", "macos-26-intel", "xcode-27"}, {case["runner"] for case in unix})
+        native_controls = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Verify the independent native PDS control reads")
+        self.assertIn("PDS_SECURITY_NATIVE_READBACK=1", native_controls["run"])
+        self.assertIn("/private/tmp/pds-native-control.", native_controls["run"])
         acquisition = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Acquire the verified JSON dependency")
         self.assertIn("dependencies.py stage-jq", acquisition["run"])
         self.assertIn("dependencies.py run-jq", acquisition["run"])

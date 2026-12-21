@@ -3,6 +3,68 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Profiles.ps1')
     . (Join-Path $script:SecurityRoot 'Artifacts.ps1')
     . (Join-Path $script:SecurityRoot 'Dependencies.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsControls.ps1')
+}
+
+Describe 'PDS independent Windows control assessment' {
+    It 'preserves individual effective outcomes and successful plus failed event auditing' {
+        Mock Get-PdsSecurityInactivityState { [pscustomobject]@{ present = $true; value = 300; kind = 'DWord' } }
+        Mock Get-PdsSecurityFirewallProfileState {
+            [pscustomobject]@{ name = 'Domain'; enabled = $true }
+            [pscustomobject]@{ name = 'Private'; enabled = $true }
+            [pscustomobject]@{ name = 'Public'; enabled = $false }
+        }
+        Mock Get-PdsSecurityProcessCreationAuditMask { 3 }
+        $result = Get-PdsSecurityWindowsControlEvidence
+        $result.checks.Count | Should -Be 3
+        $result.checks[0].assessment | Should -Be 'pass'
+        $result.checks[0].observed | Should -Be 300
+        $result.checks[1].assessment | Should -Be 'fail'
+        $result.checks[2].assessment | Should -Be 'pass'
+        $result.native.process_creation.failure | Should -BeTrue
+        $result.checks[0].remediation | Should -Be 'manual'
+        $result.checks[1].remediation | Should -Be 'manual'
+    }
+
+    It 'preserves evidence for unaffected controls when one native read fails' {
+        Mock Get-PdsSecurityInactivityState { [pscustomobject]@{ present = $false; value = $null; kind = $null } }
+        Mock Get-PdsSecurityFirewallProfileState { throw 'inaccessible firewall policy' }
+        Mock Get-PdsSecurityProcessCreationAuditMask { 2 }
+        $result = Get-PdsSecurityWindowsControlEvidence
+        $result.checks[0].assessment | Should -Be 'fail'
+        $result.checks[0].observed | Should -BeNullOrEmpty
+        $result.checks[1].assessment | Should -Be 'error'
+        $result.checks[2].assessment | Should -Be 'fail'
+        $result.native.process_creation.failure | Should -BeTrue
+    }
+
+    It 'compiles the native read-only audit policy interface without executing it' {
+        if (-not ('Pds.Security.NativeAuditPolicy' -as [type])) {
+            Add-Type -Path (Join-Path $script:SecurityRoot 'NativeAuditPolicy.cs') -ErrorAction Stop
+        }
+        ('Pds.Security.NativeAuditPolicy' -as [type]) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'observes the actual registry, effective firewall and local system audit policy without changing them' -Skip:(-not $IsWindows) {
+        $result = Get-PdsSecurityWindowsControlEvidence
+        $registry = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction Stop
+        $property = $registry.PSObject.Properties['InactivityTimeoutSecs']
+        $result.native.inactivity.present | Should -Be ([bool]$property)
+        if ($property) { $result.native.inactivity.value | Should -Be $property.Value }
+        $profiles = @(NetSecurity\Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
+        $result.native.firewall.Count | Should -Be 3
+        foreach ($firewallProfile in $profiles) {
+            ($result.native.firewall | Where-Object name -EQ $firewallProfile.Name).enabled | Should -Be ([string]$firewallProfile.Enabled -eq 'True')
+        }
+        $auditpol = Join-Path ([Environment]::GetFolderPath('System')) 'auditpol.exe'
+        $audit = @(& $auditpol /get '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /r | ConvertFrom-Csv)
+        $LASTEXITCODE | Should -Be 0
+        $audit.Count | Should -Be 1
+        $audit[0].'Subcategory GUID' | Should -Be '{0CCE922B-69AE-11D9-BED3-505054503030}'
+        $result.native.process_creation.success | Should -Be (([int]$audit[0].'Setting Value' -band 1) -ne 0)
+        $result.native.process_creation.failure | Should -Be (([int]$audit[0].'Setting Value' -band 2) -ne 0)
+        @($result.checks | Where-Object assessment -EQ 'error').Count | Should -Be 0
+    }
 }
 
 Describe 'PDS security artifact boundaries' {
