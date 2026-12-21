@@ -86,4 +86,4 @@ def compare($before; $after):
            changes:(if ($boundaries | length) == 0 then [$shared[] | join("/") as $index | delta($old[$index]; $new[$index])] else [] end)}
     end;
 
-compare(.before; .after)
+if has("validate") then .validate | valid_report else compare(.before; .after) end

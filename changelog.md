@@ -28,6 +28,8 @@
 - Collect isolated Lynis core-test execution and advisory evidence without inferring passing checks from the absence of warnings.
 - Reconcile verified source-rule inventories with the selected PDS policy and preserve native findings when evaluating approved exceptions.
 - Compare assessment reports across matching host, policy, content, principal and coverage identities, distinguishing assessment drift from comparison boundaries.
+- Seal private Unix assessment evidence with a complete file digest manifest and verify the referenced bytes before comparing completed reports.
+- Coordinate locally provisioned Unix assessment providers under one operation lock, preserving source-specific outcomes and the resolved policy in the private run.
 - Verify complete mSCP source archives against pinned Git tree and package identities, staging private online or offline source trees.
 - Pin and verify mSCP native Python wheel dependencies and the complete release-matched baseline inventory.
 - Generate the release-matched native mSCP check script and confine its audit artifacts and explicit target identity without refreshing managed preferences.

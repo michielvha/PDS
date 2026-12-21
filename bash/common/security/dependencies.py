@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import resource
 import stat
 import subprocess
 import sys
@@ -241,6 +242,9 @@ def run_verified_jq(directory_path, arguments):
             directory.verify()
             executable = str(directory.path / pin.asset_name)
             environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+            # Report input can contain private local evidence. Avoid core files
+            # from a failed parser outside the protected assessment directory.
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
             if os.execve in os.supports_fd:
                 os.execve(descriptor, [executable, *arguments], environment)
             return subprocess.run([executable, *arguments], env=environment, check=False).returncode

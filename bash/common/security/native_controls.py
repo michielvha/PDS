@@ -196,8 +196,9 @@ def macos_evidence(controls):
     return {"checks": checks, "native": native}
 
 
-def collect(ssh_scope=None):
-    controls = catalogue()
+def collect(ssh_scope=None, *, controls=None):
+    if controls is None:
+        controls = catalogue()
     system = platform.system()
     if system == "Linux":
         evidence = linux_evidence(controls)

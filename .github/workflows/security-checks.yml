@@ -170,12 +170,15 @@ jobs:
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-openscap-runtime.XXXXXX")"
           fixture_dir="$(cd "$fixture_dir" && pwd -P)"
           /usr/bin/python3 -E -s -B bash/common/security/scap_runtime.py "$fixture_dir" --audit-role server
+          echo "PDS_SCAP_CONTENT_DIRECTORY=$fixture_dir/content" >> "$GITHUB_ENV"
       - name: Run read-only policy and disposable artifact fixtures
         shell: bash
         run: |
           python3 -B -m unittest discover -s tests/security -p test_support.py -v
           python3 -B -m unittest discover -s tests/security -p test_artifacts.py -v
           python3 -B -m unittest discover -s tests/security -p test_linux_remediation.py -v
+          python3 -B -m unittest discover -s tests/security -p test_report_storage.py -v
+          PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})
