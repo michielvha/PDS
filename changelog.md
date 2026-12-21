@@ -34,7 +34,7 @@
 - Verify complete mSCP source archives against pinned Git tree and package identities, staging private online or offline source trees.
 - Pin and verify mSCP native Python wheel dependencies and the complete release-matched baseline inventory.
 - Generate independently reproducible release-matched native mSCP check scripts, retain private native evidence and reconcile rule outcomes, without including remediation dispatch or refreshing managed preferences.
-- Record approved Unix transactions and resource ownership atomically, supporting stale-plan refusal, idempotent retry and verified rollback through typed adapters.
+- Record approved Unix and Windows transactions and resource ownership atomically, supporting stale-plan refusal, idempotent retry and verified rollback through typed adapters.
 - Implement independently reversible Linux ASLR, protected-hardlink and protected-symlink actions with a dedicated owned persistence file and independent native readback.
 - Independently assess Linux kernel settings, Windows machine policy and Mac firewall and time settings through native read-only interfaces. Preserve device-management and policy-store provenance separately from effective settings.
 - Read independently evaluated OpenSSH configuration settings for explicit connection contexts, retaining uncertain and unknown evidence.

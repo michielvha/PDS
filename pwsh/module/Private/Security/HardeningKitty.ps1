@@ -91,7 +91,8 @@ function Invoke-PdsSecurityHardeningKittyAudit {
         [Parameter(Mandatory)][psobject]$Source,
         [Parameter(Mandatory)][psobject]$Lists,
         [Parameter(Mandatory)][psobject]$List,
-        [Parameter(Mandatory)][psobject]$OutputDirectory
+        [Parameter(Mandatory)][psobject]$OutputDirectory,
+        [psobject]$ExecutionDirectory
     )
 
     if ($List.scope -cne 'machine' -or -not $Source.Private -or -not $Lists.Private -or -not $OutputDirectory.Private -or
@@ -101,6 +102,9 @@ function Invoke-PdsSecurityHardeningKittyAudit {
     Assert-PdsSecurityDirectoryCurrent -Directory $Source
     Assert-PdsSecurityDirectoryCurrent -Directory $Lists
     Assert-PdsSecurityDirectoryCurrent -Directory $OutputDirectory
+    if (-not $ExecutionDirectory) { $ExecutionDirectory = $OutputDirectory }
+    if (-not $ExecutionDirectory.Private) { throw "A private scanner execution directory is required." }
+    Assert-PdsSecurityDirectoryCurrent -Directory $ExecutionDirectory
     $paths = [Collections.Generic.List[object]]::new()
     $temporary = $null
     $process = $null
@@ -119,7 +123,7 @@ function Invoke-PdsSecurityHardeningKittyAudit {
         }
         $listPin = Get-PdsSecurityRepositoryFilePin -Id hardeningkitty -SourcePath $List.path
         $inventory = @(Get-PdsSecurityHardeningKittyInventory -List $List -Directory $Lists)
-        $temporary = New-PdsSecurityRunDirectory -Directory $OutputDirectory -Name 'temporary' -Confirm:$false
+        $temporary = New-PdsSecurityRunDirectory -Directory $ExecutionDirectory -Name ('hardeningkitty-' + [Guid]::NewGuid().ToString('N')) -Confirm:$false
         $reportFile = Join-Path $OutputDirectory.Path 'report.csv'
         $logFile = Join-Path $OutputDirectory.Path 'audit.log'
         if (Test-Path -LiteralPath $reportFile) { throw 'An existing native report would be overwritten.' }

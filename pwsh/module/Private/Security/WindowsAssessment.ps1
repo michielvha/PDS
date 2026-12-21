@@ -40,12 +40,13 @@ function Get-PdsSecurityHardeningKittyProvider {
         [Parameter(Mandatory)][psobject]$Source,
         [Parameter(Mandatory)][psobject]$Lists,
         [Parameter(Mandatory)][psobject]$Candidate,
-        [Parameter(Mandatory)][psobject]$Directory
+        [Parameter(Mandatory)][psobject]$Directory,
+        [Parameter(Mandatory)][psobject]$ExecutionDirectory
     )
     $content = $Candidate.native_content
     $machineList = @($content.lists | Where-Object scope -CEQ 'machine')
     if ($machineList.Count -ne 1) { throw 'The verified Windows machine baseline is ambiguous.' }
-    $result = Invoke-PdsSecurityHardeningKittyAudit -Source $Source -Lists $Lists -List $machineList[0] -OutputDirectory $Directory
+    $result = Invoke-PdsSecurityHardeningKittyAudit -Source $Source -Lists $Lists -List $machineList[0] -OutputDirectory $Directory -ExecutionDirectory $ExecutionDirectory
     if ($result.source_sha256 -cne $machineList[0].sha256) { throw 'Native result does not match the selected source list.' }
     $bytes = [Collections.Generic.List[byte]]::new()
     $checks = [Collections.Generic.List[object]]::new()

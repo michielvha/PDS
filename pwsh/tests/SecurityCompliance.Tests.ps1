@@ -9,6 +9,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsManagement.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsPolicyTools.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsAssessment.ps1')
+    . (Join-Path $script:SecurityRoot 'Transactions.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -569,6 +570,7 @@ Describe 'PDS HardeningKitty audit evidence' {
             $lists = New-PdsSecurityRunDirectory -Directory $module -Name 'lists'
             $reportRun = New-PdsSecurityRunDirectory -Directory $directory -Name 'native-machine-report'
             $native = New-PdsSecurityRunDirectory -Directory $reportRun -Name 'native'
+            $execution = New-PdsSecurityRunDirectory -Directory $reportRun -Name 'execution'
             $outputDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'hardeningkitty'
             $pdsDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'pds'
             $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-tools'
@@ -585,7 +587,7 @@ Describe 'PDS HardeningKitty audit evidence' {
                 $startedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
                 $before = Get-PdsSecurityWindowsControlEvidence
                 $candidate = [pscustomobject]@{ profile = $provider.profile; native_content = $provider.content_by_release.$release }
-                $hkProvider = Get-PdsSecurityHardeningKittyProvider -Source $module -Lists $lists -Candidate $candidate -Directory $outputDirectory
+                $hkProvider = Get-PdsSecurityHardeningKittyProvider -Source $module -Lists $lists -Candidate $candidate -Directory $outputDirectory -ExecutionDirectory $execution
                 $report = [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $outputDirectory -Name 'normalized.json')) | ConvertFrom-Json -ErrorAction Stop
                 $after = Get-PdsSecurityWindowsControlEvidence
                 ($after.native | ConvertTo-Json -Depth 10 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 10 -Compress)
@@ -642,6 +644,7 @@ Describe 'PDS HardeningKitty audit evidence' {
                 Close-PdsSecurityDirectory -Directory $tools
                 Close-PdsSecurityDirectory -Directory $pdsDirectory
                 Close-PdsSecurityDirectory -Directory $outputDirectory
+                Close-PdsSecurityDirectory -Directory $execution
                 Close-PdsSecurityDirectory -Directory $native
                 Close-PdsSecurityDirectory -Directory $reportRun
                 Close-PdsSecurityDirectory -Directory $lists
@@ -806,5 +809,124 @@ Describe 'PDS verified Microsoft local policy tool identity' {
             }
         }
         finally { Close-PdsSecurityDirectory -Directory $directory }
+    }
+}
+
+Describe 'PDS Windows approved native transaction journal' {
+    BeforeAll {
+        function Get-TransactionFixtureAction {
+            param ($Fixture, [string]$Resource, [AllowNull()]$PreviousOwner)
+            if (-not $PreviousOwner) { $PreviousOwner = $null }
+            [pscustomobject]@{
+                id = $Resource; controls = @($Resource); resource = $Resource; before = $Fixture.State[$Resource]; desired = 1
+                previous_owner = $PreviousOwner; privilege = 'elevated'; side_effects = @(); recovery = 'exact fixture restoration'; verification = 'independent fixture read'
+            }
+        }
+        function Get-TransactionFixturePlan {
+            param ($Fixture, [string]$PlanId, [psobject[]]$Actions)
+            [pscustomobject]@{
+                schema_version = 1; plan_id = $PlanId; created_at = '2026-12-19T10:00:00Z'; host_binding = $Fixture.Context.host_binding
+                scope = $Fixture.Context.scope; policy = $Fixture.Context.policy; report_id = $Fixture.Context.report_id; report_digest = $Fixture.Context.report_digest
+                tools = $Fixture.Context.tools; actions = @($Actions)
+            }
+        }
+    }
+    BeforeEach {
+        if ($IsWindows) {
+            $parent = Open-PdsSecurityDirectory -Path $TestDrive -Private
+            try { $directory = New-PdsSecurityRunDirectory -Directory $parent -Name ('transaction-fixture-' + [Guid]::NewGuid().ToString('N')) }
+            finally { Close-PdsSecurityDirectory -Directory $parent }
+            Write-PdsSecurityArtifact -Directory $directory -Name 'fixture-operation.lock' -Content ([byte[]](0))
+            $handle = [Pds.Security.NativePath]::OpenInput((Join-Path $directory.Path 'fixture-operation.lock'), $true)
+            $digest = 'a' * 64
+            $fixture = [pscustomobject]@{
+                State        = @{ 'one' = [pscustomobject]@{ present = $true; value = 0 }; 'two' = [pscustomobject]@{ present = $false; value = $null } }
+                Writes       = [Collections.Generic.List[string]]::new()
+                FailResource = ''
+                Context      = [pscustomobject]@{
+                    host_binding = $digest; scope = [pscustomobject]@{ kind = 'machine'; principal = $null; privilege = 'elevated' }
+                    policy = [pscustomobject]@{ id = 'fixture'; revision = '1'; digest = $digest }; report_id = 'fixture-report'; report_digest = $digest
+                    tools = @([pscustomobject]@{ id = 'pds'; version = '1'; content_digest = $digest })
+                }
+            }
+            $adapter = [pscustomobject]@{
+                Validate             = { param ($action) if ($action.resource -cnotin @('one', 'two') -or $action.desired -ne 1) { throw 'Unsupported fixture resource.' } }.GetNewClosure()
+                Read                 = { param ($action) $fixture.State[$action.resource] }.GetNewClosure()
+                Satisfied            = { param ($action, $snapshot) $snapshot.present -and $snapshot.value -eq $action.desired }.GetNewClosure()
+                Apply                = {
+                    param ($action, $transactionId)
+                    $fixture.Writes.Add("apply:$($action.resource)")
+                    $fixture.State[$action.resource] = [pscustomobject]@{ present = $true; value = 1; metadata = [pscustomobject]@{ owner = $transactionId } }
+                    if ($action.resource -ceq $fixture.FailResource) { throw 'Deliberate fixture write failure.' }
+                }.GetNewClosure()
+                RecognizeInterrupted = { param ($action, $transactionId, $observed) $fixture.State.ContainsKey($action.resource) -and $observed.present -and $observed.value -eq $action.desired -and $observed.metadata.owner -ceq $transactionId }.GetNewClosure()
+                Restore              = {
+                    param ($action, $transactionId, $before, $expected)
+                    if ($expected.metadata.owner -cne $transactionId -or (ConvertTo-Json -InputObject $fixture.State[$action.resource] -Depth 10 -Compress) -cne (ConvertTo-Json -InputObject $expected -Depth 10 -Compress)) { throw 'External fixture conflict.' }
+                    $fixture.Writes.Add("restore:$($action.resource)")
+                    $fixture.State[$action.resource] = $before
+                }.GetNewClosure()
+            }
+            $script:SecurityTransactionFixtureStore = Get-PdsSecurityTransactionStoreInternal -Directory $directory -LockHandle $handle -Context ({ $fixture.Context }.GetNewClosure()) -AdapterFor ({ param ($action) if (-not $fixture.State.ContainsKey($action.resource)) { throw "Unknown fixture resource." }; $adapter }.GetNewClosure())
+        }
+    }
+    AfterEach {
+        if ($IsWindows) {
+            $handle.Dispose()
+            Close-PdsSecurityDirectory -Directory $directory
+        }
+    }
+
+    It 'refuses a stale approval, respects WhatIf, and restores exact present and absent values' -Skip:(-not $IsWindows) {
+        $plan = Get-TransactionFixturePlan -Fixture $fixture -PlanId 'one-plan' -Actions @((Get-TransactionFixtureAction $fixture 'one'), (Get-TransactionFixtureAction $fixture 'two'))
+        $approved = Register-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -Plan $plan
+        { Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'one-plan' -ApprovedDigest ('b' * 64) -Confirm:$false } | Should -Throw
+        Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'one-plan' -ApprovedDigest $approved -WhatIf | Out-Null
+        $fixture.Writes.Count | Should -Be 0
+        $transaction = Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'one-plan' -ApprovedDigest $approved -Confirm:$false
+        $transaction.state | Should -Be 'verified'
+        $retry = Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'one-plan' -ApprovedDigest $approved -Confirm:$false
+        $retry.transaction_id | Should -Be $transaction.transaction_id
+        ($fixture.Writes -join ',') | Should -Be 'apply:one,apply:two'
+        Undo-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -TransactionId $transaction.transaction_id -WhatIf | Out-Null
+        $fixture.Writes.Count | Should -Be 2
+        $restored = Undo-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -TransactionId $transaction.transaction_id -Confirm:$false
+        $restored.state | Should -Be 'rolled_back'
+        $fixture.State.one.value | Should -Be 0
+        $fixture.State.two.present | Should -BeFalse
+        ($fixture.Writes -join ',') | Should -Be 'apply:one,apply:two,restore:two,restore:one'
+    }
+
+    It 'refuses rollback by an older owner even when the effective value is identical' -Skip:(-not $IsWindows) {
+        $firstPlan = Get-TransactionFixturePlan -Fixture $fixture -PlanId 'first' -Actions @((Get-TransactionFixtureAction $fixture 'one'))
+        $firstDigest = Register-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -Plan $firstPlan
+        $first = Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'first' -ApprovedDigest $firstDigest -Confirm:$false
+        $secondPlan = Get-TransactionFixturePlan -Fixture $fixture -PlanId 'second' -Actions @((Get-TransactionFixtureAction $fixture 'one' $first.transaction_id))
+        $secondDigest = Register-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -Plan $secondPlan
+        $second = Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'second' -ApprovedDigest $secondDigest -Confirm:$false
+        $fixture.Writes.Count | Should -Be 1
+        { Undo-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -TransactionId $first.transaction_id -Confirm:$false } | Should -Throw
+        (Undo-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -TransactionId $second.transaction_id -Confirm:$false).state | Should -Be 'rolled_back'
+        (Undo-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -TransactionId $first.transaction_id -Confirm:$false).state | Should -Be 'rolled_back'
+        $fixture.State.one.value | Should -Be 0
+    }
+
+    It 'recovers an interrupted action in reverse and preserves a later external edit' -Skip:(-not $IsWindows) {
+        $plan = Get-TransactionFixturePlan -Fixture $fixture -PlanId 'failure-plan' -Actions @((Get-TransactionFixtureAction $fixture 'one'), (Get-TransactionFixtureAction $fixture 'two'))
+        $approved = Register-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -Plan $plan
+        $fixture.FailResource = 'two'
+        { Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'failure-plan' -ApprovedDigest $approved -Confirm:$false } | Should -Throw
+        ($fixture.Writes -join ',') | Should -Be 'apply:one,apply:two,restore:two,restore:one'
+        $fixture.State.one.value | Should -Be 0
+        $fixture.State.two.present | Should -BeFalse
+        $fixture.FailResource = ''
+        $nextPlan = Get-TransactionFixturePlan -Fixture $fixture -PlanId 'next-plan' -Actions @((Get-TransactionFixtureAction $fixture 'one'))
+        $nextDigest = Register-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -Plan $nextPlan
+        $next = Invoke-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -PlanId 'next-plan' -ApprovedDigest $nextDigest -Confirm:$false
+        $fixture.State.one = [pscustomobject]@{ present = $true; value = 7 }
+        { Undo-PdsSecurityPlanInternal -Store $script:SecurityTransactionFixtureStore -TransactionId $next.transaction_id -Confirm:$false } | Should -Throw
+        $fixture.State.one.value | Should -Be 7
+        $ledger = Read-PdsSecurityTransactionLedger -Store $script:SecurityTransactionFixtureStore
+        (Get-PdsSecurityTransactionRecord -Map $ledger.Data.transactions -Key $next.transaction_id).state | Should -Be 'recovery_required'
     }
 }
