@@ -231,6 +231,42 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(2, self.resolve(ubuntu_policy(), exceptions=[{**exception, "rule_id": "unknown.rule"}]).returncode)
         self.assertEqual(2, self.resolve(ubuntu_policy(), exceptions=[exception, exception]).returncode)
 
+    def test_assessment_reconciliation_preserves_native_results_and_enforces_exact_policy_inventory(self):
+        exception = {"provider": "pds", "rule_id": "linux.aslr", "profile": "fixture-policy", "reason": "approved compatibility exception", "owner": "operator", "review_by": "2027-01-19"}
+        resolved = self.resolve(ubuntu_policy(), exceptions=[exception])
+        self.assertEqual(0, resolved.returncode, resolved.stderr)
+        check = {"id": "linux.aslr", "assessment": "fail", "remediation": "manual", "expected": 2, "observed": 1, "evidence": "native/pds.json"}
+        provider = {"id": "pds", "version": "1", "source_version": "1", "profile": "workstation", "content_digest": DIGEST,
+                    "outcome": "unsatisfied", "coverage": "complete", "checks": [check, {**check, "id": "linux.protected-hardlinks", "expected": 1, "assessment": "pass"}]}
+        payload = {"resolved": json.loads(resolved.stdout), "providers": [provider]}
+
+        def reconcile(document):
+            data_dir = SECURITY_ROOT / "data"
+            return subprocess.run(["bash", "-c", 'source "$1"; pds_security_jq -e -L "$2" -f "$2/assessment-policy.jq"',
+                                   "pds-security-test", str(LIBRARY), str(data_dir)], input=json.dumps(document), capture_output=True, text=True, check=False)
+
+        result = reconcile(payload)
+        self.assertEqual(0, result.returncode, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual("satisfied", report["policy_outcome"])
+        self.assertEqual("unsatisfied", report["providers"][0]["outcome"])
+        self.assertEqual("fail", report["checks"][0]["assessment"])
+        self.assertEqual(exception, report["checks"][0]["waiver"])
+        self.assertTrue(report["checks"][1]["excluded"])
+        payload["resolved"]["exceptions"] = []
+        self.assertEqual("unsatisfied", json.loads(reconcile(payload).stdout)["policy_outcome"])
+        payload["resolved"]["exceptions"] = [exception]
+        check["assessment"] = "manual"
+        self.assertEqual("unsatisfied", json.loads(reconcile(payload).stdout)["policy_outcome"])
+        check["assessment"] = "error"
+        self.assertEqual("incomplete", json.loads(reconcile(payload).stdout)["policy_outcome"])
+        check["assessment"] = "fail"
+        for invalid in ({**provider, "content_digest": "b" * 64}, {**provider, "checks": provider["checks"][1:]},
+                        {**provider, "checks": [check, check]}, {**provider, "checks": [{**check, "expected": 1}]},
+                        {**provider, "checks": [{**check, "evidence": "../other.json"}]}):
+            with self.subTest(invalid=invalid):
+                self.assertNotEqual(0, reconcile({**payload, "providers": [invalid]}).returncode)
+
 
 class ReleasePinTests(unittest.TestCase):
     @classmethod

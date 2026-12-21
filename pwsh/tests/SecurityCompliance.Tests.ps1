@@ -351,7 +351,7 @@ Describe 'PDS security profile and identity contracts' {
             $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'pinned-tools'
             $untrusted = New-PdsSecurityRunDirectory -Directory $directory -Name 'substituted-tools'
             try {
-                foreach ($name in @('source-lock.json', 'support-matrix.json', 'controls.json', 'empty-exceptions.json', 'support.jq', 'resolve-policy.jq')) {
+                foreach ($name in @('source-lock.json', 'support-matrix.json', 'controls.json', 'empty-exceptions.json', 'support.jq', 'resolve-policy.jq', 'assessment-policy.jq')) {
                     Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $source $name)))
                 }
                 $script:SecurityFixtureData = $data.Path
@@ -380,6 +380,32 @@ Describe 'PDS security profile and identity contracts' {
                 $withException = Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -ExceptionsPath $exceptionsPath -JqExecutable $jqExecutable -Date '2026-12-19'
                 $withException.exceptions[0].reason | Should -Be $reason
                 $withException.exceptions[0].review_by | Should -Be '2027-01-19'
+                $observation = [ordered]@{
+                    id          = 'windows.logon-inactivity'
+                    assessment  = 'fail'
+                    remediation = 'manual'
+                    expected    = 900
+                    observed    = 0
+                    evidence    = 'native/pds.json'
+                }
+                $provider = [ordered]@{
+                    id             = 'pds'
+                    version        = '1'
+                    source_version = '1'
+                    profile        = 'workstation'
+                    content_digest = $digest
+                    outcome        = 'unsatisfied'
+                    coverage       = 'complete'
+                    checks         = @($observation)
+                }
+                $payload = @{ resolved = $withException; providers = @($provider) } | ConvertTo-Json -Depth 10 -Compress
+                $reconciled = Invoke-PdsSecurityPinnedJq -Path $jqExecutable -Arguments @('-e', '-L', $data.Path, '-f', (Join-Path $data.Path 'assessment-policy.jq')) -InputJson $payload
+                $reconciled.ExitCode | Should -Be 0
+                $report = ($reconciled.Output -join "`n") | ConvertFrom-Json
+                $report.policy_outcome | Should -Be 'satisfied'
+                $report.providers[0].outcome | Should -Be 'unsatisfied'
+                $report.checks[0].assessment | Should -Be 'fail'
+                $report.checks[0].waiver.reason | Should -Be $reason
                 $policy.rules[0].expected = 0
                 $policy | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $policyPath -Encoding utf8
                 { Resolve-PdsSecurityPolicyInternal -PolicyPath $policyPath -HostPath $hostPath -JqExecutable $jqExecutable -Date '2026-12-19' } | Should -Throw

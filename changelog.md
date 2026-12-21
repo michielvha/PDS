@@ -26,6 +26,7 @@
 - Check an installed OpenSCAP executable and native package identity against the locked checksum and version before validating release-matched data streams and profiles.
 - Preserve private native OpenSCAP assessment evidence and reconcile XCCDF results with the complete original rule inventory, including excluded and incomplete checks.
 - Collect isolated Lynis core-test execution and advisory evidence without inferring passing checks from the absence of warnings.
+- Reconcile verified source-rule inventories with the selected PDS policy and preserve native findings when evaluating approved exceptions.
 - Preserve every original HardeningKitty policy row, including separate machine and user scopes and disambiguated native rule identifiers for distinct settings.
 - Keep Btrfs allocation headroom from the Fedora storage maintenance: a new `balance` mode and hourly `pds-btrfs-balance` timer check per-device unallocated space against what the metadata profile needs (two devices for RAID1), aiming for 16 GiB at night and 8 GiB by day. When a device is short it balances data chunks off it in bounded, load-guarded batches. `--dry-run` previews it.
 - Docker retention also prunes build cache unused for 72 hours and dangling images older than a day. Volumes and containers stay untouched.
