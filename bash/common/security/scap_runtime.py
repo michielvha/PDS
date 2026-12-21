@@ -16,7 +16,7 @@ from apt_packages import load_pins, native_command
 from dependencies import load_release_manifest, stage_release_asset
 from profile_discovery import discover_profiles
 from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastream
-from scap_results import parse_results
+from scap_results import MAX_XCCDF_RESULT_BYTES, parse_results
 
 
 def installed_scanner_pin(pins):
@@ -106,10 +106,19 @@ def audit_native_profile(pins, content_directory, content_profile, destination):
             native.write_new("stdout.txt", stdout)
             native.write_new("stderr.txt", stderr)
             try:
-                raw = native.read("result.xml", max_bytes=MAX_DATASTREAM_BYTES)
+                result_descriptor = native.open_input("result.xml")
+                try:
+                    result_size = os.fstat(result_descriptor).st_size
+                finally:
+                    os.close(result_descriptor)
+                if result_size > MAX_XCCDF_RESULT_BYTES:
+                    raise ValueError(f"Native XCCDF result is {result_size} bytes and exceeds the result size limit")
+                raw = native.read("result.xml", max_bytes=MAX_XCCDF_RESULT_BYTES)
             except FileNotFoundError:
                 raw = b""
+                result_size = 0
             normalized = parse_results(raw, inventory, code, elevated=os.geteuid() == 0)
+            normalized["results_bytes"] = result_size
             native.write_new("normalized.json", json.dumps(normalized, indent=2).encode())
             content.verify()
             native.verify()
@@ -147,6 +156,7 @@ def main():
                     result = audit_native_profile(pins, content.path, profile_by_role[options.audit_role], destination.path)
                     summary = {"profile": result["profile"], "coverage": result["coverage"], "outcome": result["outcome"],
                                "exit_code": result["exit_code"], "errors": result["errors"],
+                               "results_bytes": result["results_bytes"],
                                "source_rule_count": len(result["rules"]), "assessment_counts": Counter(rule["assessment"] for rule in result["rules"])}
                     print(json.dumps(summary, indent=2))
                     if result["coverage"] == "unavailable" or set(result["errors"]) - {"insufficient_privilege"}:

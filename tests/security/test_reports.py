@@ -85,6 +85,40 @@ class ScapResultTests(unittest.TestCase):
                 self.assertTrue(all(rule["assessment"] == "not_checked" for rule in result["rules"]))
 
 
+class LynisResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(DATA.parent))
+        cls.addClassCleanup(sys.path.remove, str(DATA.parent))
+
+    def test_lynis_inventory_retains_every_literal_core_registration(self):
+        from lynis_audit import core_inventory
+        bundle = {"files": {("include", "tests_fixture"): (b'Register --test-no TEST-1234 --weight L\n Register --test-no "TEST-5678" --weight L\n', False),
+                            ("plugins", "custom_plugin.template"): (b'Register --test-no CUST-1000\n', False)}}
+        self.assertEqual({"TEST-1234", "TEST-5678"}, set(core_inventory(bundle, expected_count=2)))
+        with self.assertRaisesRegex(ValueError, "qualified release"):
+            core_inventory(bundle, expected_count=3)
+        bundle["files"][("include", "tests_other")] = (b"Register --test-no TEST-1234\n", False)
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            core_inventory(bundle, expected_count=3)
+
+    def test_lynis_advisories_and_core_coverage_never_imply_a_passing_test(self):
+        from lynis_audit import parse_report
+        inventory = {rule: {"source": "include/tests_fixture", "line": 1} for rule in ("TEST-1", "TEST-2", "TEST-3", "TEST-4")}
+        raw = (b"lynis_version=3.1.7\ntests_executed=TEST-1|TEST-2|\ntests_skipped=TEST-3|\nlynis_tests_done=2\n"
+               b"hardening_index=77\nwarning[]=TEST-1|warning|private detail|solution|\n"
+               b"suggestion[]=TEST-1|suggestion|private detail|solution|\n")
+        report = parse_report(raw, inventory, "3.1.7", 0)
+        self.assertEqual([], report["errors"])
+        self.assertEqual(("partial", "incomplete", 77), (report["coverage"], report["outcome"], report["hardening_index"]))
+        self.assertEqual(["manual", "not_checked", "not_checked", "not_checked"], [rule["assessment"] for rule in report["rules"]])
+        self.assertEqual(["executed", "executed", "skipped", "not_observed"], [rule["native_execution"] for rule in report["rules"]])
+        self.assertNotIn("private detail", json.dumps(report))
+        incomplete = parse_report(raw.replace(b"TEST-1|TEST-2|", b"TEST-1|TEST-1|OTHER-1|"), inventory, "3.1.7", 1)
+        self.assertEqual("unavailable", incomplete["coverage"])
+        self.assertEqual({"ambiguous_test_execution", "engine_failure", "inconsistent_executed_test_count", "unexpected_core_test"}, set(incomplete["errors"]))
+
+
 class ContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

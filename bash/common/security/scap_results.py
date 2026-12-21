@@ -4,7 +4,10 @@ import hashlib
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 
-from scap_content import XCCDF, MAX_DATASTREAM_BYTES
+from scap_content import XCCDF
+
+
+MAX_XCCDF_RESULT_BYTES = 256 * 1024 * 1024
 
 
 NATIVE_OUTCOMES = {
@@ -35,7 +38,7 @@ def parse_results(raw, inventory, exit_code, *, elevated):
               "results_sha256": hashlib.sha256(raw).hexdigest(), "exit_code": exit_code,
               "coverage": "unavailable", "outcome": "incomplete", "rules": list(rules.values()), "errors": []}
     errors = report["errors"]
-    if not raw or len(raw) > MAX_DATASTREAM_BYTES:
+    if not raw or len(raw) > MAX_XCCDF_RESULT_BYTES:
         errors.append("missing_or_oversized_results")
         return report
     try:

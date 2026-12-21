@@ -19,7 +19,7 @@ jobs:
   unix-native:
     name: Unix security fixtures (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +88,20 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$offline_dir" --offline "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$offline_dir"
+          echo "PDS_LYNIS_TOOL_DIRECTORY=$offline_dir" >> "$GITHUB_ENV"
+      - name: Collect local Lynis advisory evidence
+        shell: bash
+        run: |
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-lynis-audit.XXXXXX")"
+          fixture_dir="$(cd "$fixture_dir" && pwd -P)"
+          independent_dir="$(mktemp -d "$RUNNER_TEMP/pds-lynis-independent.XXXXXX")"
+          for artifact in lynis.pid lynis.log lynis-report.dat; do
+            printf '%s\n' "independent-$artifact" > "$independent_dir/$artifact"
+          done
+          HOME="$independent_dir" /usr/bin/python3 -E -s -B bash/common/security/lynis_audit.py "$PDS_LYNIS_TOOL_DIRECTORY" "$fixture_dir" workstation
+          for artifact in lynis.pid lynis.log lynis-report.dat; do
+            test "$(cat "$independent_dir/$artifact")" = "independent-$artifact"
+          done
       - name: Verify OpenSCAP distribution package identities
         if: matrix.system == 'Linux'
         shell: bash
