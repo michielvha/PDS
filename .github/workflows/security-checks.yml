@@ -77,6 +77,17 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py run-jq "$fixture_dir" --version
           echo "PDS_SECURITY_TOOL_DIRECTORY=$fixture_dir" >> "$GITHUB_ENV"
+      - name: Qualify the pinned Lynis release
+        shell: bash
+        run: |
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-lynis.XXXXXX")"
+          fixture_dir="$(cd "$fixture_dir" && pwd -P)"
+          offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-lynis-offline.XXXXXX")"
+          offline_dir="$(cd "$offline_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$fixture_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$fixture_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$offline_dir" --offline "$fixture_dir"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py version "$offline_dir"
       - name: Run read-only policy and disposable artifact fixtures
         shell: bash
         run: |

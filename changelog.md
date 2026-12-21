@@ -19,6 +19,7 @@
 - Record upstream assessment tool release pins and verify downloaded or offline release bytes before staging them in private storage.
 - Expose exact release-specific benchmark inventories and verify pinned Git files and SCAP data stream members before staging them.
 - Discover candidate profiles without external tools and verify the explicitly provisioned JSON executable before resolving trusted policy inputs.
+- Provision and verify the entire pinned Lynis release in private storage from an explicit online or offline source.
 - Keep Btrfs allocation headroom from the Fedora storage maintenance: a new `balance` mode and hourly `pds-btrfs-balance` timer check per-device unallocated space against what the metadata profile needs (two devices for RAID1), aiming for 16 GiB at night and 8 GiB by day. When a device is short it balances data chunks off it in bounded, load-guarded batches. `--dry-run` previews it.
 - Docker retention also prunes build cache unused for 72 hours and dangling images older than a day. Volumes and containers stay untouched.
 - Docker retention keeps images that Docker Compose built (they carry the `com.docker.compose.project` label). A Compose stack's job images are used only by short-lived job containers, so the seven-day prune used to delete them between jobs, and the stack could no longer run jobs.

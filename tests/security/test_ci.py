@@ -17,6 +17,10 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertIn("dependencies.py stage-jq", acquisition["run"])
         self.assertIn("dependencies.py run-jq", acquisition["run"])
         self.assertIn("PDS_SECURITY_TOOL_DIRECTORY=", acquisition["run"])
+        lynis = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Qualify the pinned Lynis release")
+        self.assertIn("lynis_bundle.py stage", lynis["run"])
+        self.assertIn("lynis_bundle.py version", lynis["run"])
+        self.assertIn("--offline", lynis["run"])
         windows = workflow["jobs"]["windows-native"]["strategy"]["matrix"]["runner"]
         self.assertEqual({"windows-2022", "windows-2025"}, set(windows))
         native_check = next(step for step in workflow["jobs"]["windows-native"]["steps"] if step.get("uses", "").startswith("vhco-pro/pwsh-ci-action@"))

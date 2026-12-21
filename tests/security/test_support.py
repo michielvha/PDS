@@ -318,6 +318,52 @@ class ReleasePinTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             scap_content.stage_datastream(pinned, native_content, self.offline, self.destination)
 
+    def test_lynis_bundle_validates_all_files_before_creating_a_private_tree(self):
+        from dataclasses import replace
+        import lynis_bundle
+
+        def archive_pin(entries):
+            memory = io.BytesIO()
+            with tarfile.open(fileobj=memory, mode="w:gz") as archive:
+                for name, value, kind in entries:
+                    info = tarfile.TarInfo(name)
+                    if kind == "link":
+                        info.type = tarfile.SYMTYPE
+                        info.linkname = value
+                        archive.addfile(info)
+                    else:
+                        info.mode = 0o755 if name == "lynis/lynis" else 0o644
+                        info.size = len(value)
+                        archive.addfile(info, io.BytesIO(value))
+            value = memory.getvalue()
+            (self.offline / self.pin.asset_name).write_bytes(value)
+            return replace(self.pin, id="lynis", sha256=hashlib.sha256(value).hexdigest())
+
+        entries = [("lynis/lynis", b"verified entry", "file"), ("lynis/include/consts", b"verified include", "file"),
+                   ("lynis/db/languages/en", b"verified translation", "file"), ("lynis/db/languages/en-US", "en", "link")]
+        pin = archive_pin(entries)
+        bundle = lynis_bundle.read_bundle(pin, self.offline)
+        with lynis_bundle.stage_bundle(bundle, self.destination) as directory:
+            self.assertEqual("lynis", directory.path.name)
+        lynis_bundle.verify_bundle(bundle, self.destination / "lynis")
+        alias = self.destination / "lynis/db/languages/en-US"
+        self.assertFalse(alias.is_symlink())
+        self.assertEqual(b"verified translation", alias.read_bytes())
+        with self.assertRaises(FileExistsError):
+            lynis_bundle.stage_bundle(bundle, self.destination)
+        (self.destination / "lynis/include/consts").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "identity"):
+            lynis_bundle.verify_bundle(bundle, self.destination / "lynis")
+        (self.destination / "lynis/include/consts").write_bytes(b"verified include")
+        (self.destination / "lynis/include/extra").write_bytes(b"unverified")
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            lynis_bundle.verify_bundle(bundle, self.destination / "lynis")
+        for extra in [("lynis/../outside", b"bad", "file"), ("lynis/include/post", "../lynis", "link"),
+                      ("lynis/db/languages/en-GB", "../../outside", "link"), entries[0]]:
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                lynis_bundle.read_bundle(archive_pin(entries + [extra]), self.offline)
+        self.assertFalse((self.root / "outside").exists())
+
     def test_verified_jq_dispatch_rejects_replaced_executable_before_execution(self):
         pin = self.dependencies.platform_jq_pin()
         candidate = self.destination / pin.asset_name
