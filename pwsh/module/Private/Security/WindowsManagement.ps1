@@ -66,13 +66,13 @@ function Get-PdsSecurityFirewallLocalEvidence {
         }
         $configured = if ([string]$match[0].Enabled -eq 'NotConfigured') { $null } else { [string]$match[0].Enabled -eq 'True' }
         [pscustomobject]@{
-            name          = $profile.name
-            effective     = $profile.enabled
-            local         = $configured
-            divergent     = $null -ne $configured -and $configured -ne $profile.enabled
+            name      = $profile.name
+            effective = $profile.enabled
+            local     = $configured
+            divergent = $null -ne $configured -and $configured -ne $profile.enabled
             # Identical local and effective values can still be controlled by
             # a higher-precedence policy. Report divergence independently.
-            ownership     = 'unknown'
+            ownership = 'unknown'
         }
     }
 }
