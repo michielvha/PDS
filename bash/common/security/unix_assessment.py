@@ -13,7 +13,7 @@ from artifacts import OperationLock, TrustedDirectory
 from apt_packages import load_pins
 from dependencies import load_release_manifest
 from host_identity import current_host_binding
-from profile_discovery import DATA, discover_profiles, local_host, policy_input
+from profile_discovery import DATA, UnsupportedProvider, discover_profiles, local_host, policy_input
 from reports import checked_digest, encoded, filter_result, finish_assessment
 
 
@@ -78,7 +78,7 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
     host = local_host(role, host_id)
     candidates = next((profile["providers"] for profile in discover_profiles(host) if profile["role"] == role), None)
     if candidates is None:
-        raise ValueError("The local operating system does not support this assessment role")
+        raise UnsupportedProvider("The local operating system does not support this assessment role")
     with OperationLock(lock_path, owner_uid=lock_owner), TrustedDirectory(output) as parent:
         with parent.create_run("audit-" + uuid.uuid4().hex) as run, run.create_run("native") as native, run.create_run("execution") as execution:
             started = timestamp()
@@ -106,7 +106,7 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
                         candidate = next(item for item in candidates if item["id"] == provider_id)
                         result = collect_openscap(host, candidate, directory, openscap_directory)
                     else:
-                        raise ValueError("The requested assessment provider lacks a qualified local adapter or provisioned dependency")
+                        raise UnsupportedProvider("The requested assessment provider lacks a qualified local adapter or provisioned dependency")
                     providers.append(result)
             if binding is not None and current_host_binding(binding_directory) != binding:
                 raise ValueError("The native administrative host binding changed during assessment")

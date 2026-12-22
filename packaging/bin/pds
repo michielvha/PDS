@@ -34,7 +34,7 @@ COMMANDS:
     search <term>       Search for functions containing term
     show <function>     Show function source code
     bootstrap [stage]   Bootstrap this workstation (stage: all|base|stack|github|repos)
-    security            Discover security profiles and compare assessment evidence
+    security            Discover profiles, prepare tools, audit and compare security evidence
 
 FUNCTION CATEGORIES:
     Software Installation:

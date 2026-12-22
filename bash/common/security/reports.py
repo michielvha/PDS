@@ -22,6 +22,10 @@ MAX_ARTIFACTS = 8192
 PART = re.compile(r"[A-Za-z0-9_.-]+")
 
 
+class InvalidPolicy(ValueError):
+    """The trusted shared resolver rejected the submitted policy or exceptions."""
+
+
 def encoded(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
@@ -55,6 +59,8 @@ def filter_result(tools, payload, *, filter_name="compare-assessments.jq"):
                                  "run-jq", str(tools), "--", *arguments], input=encoded(payload),
                                 capture_output=True, check=False, timeout=120)
     if result.returncode:
+        if filter_name == "resolve-policy.jq" and result.returncode in (4, 5):
+            raise InvalidPolicy("The security policy or exceptions are invalid or incompatible")
         raise ValueError("PDS report validation or comparison failed")
     return decoded(result.stdout)
 

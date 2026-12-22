@@ -214,6 +214,7 @@ jobs:
           python3 -B -m unittest discover -s tests/security -p test_macos_management.py -v
           python3 -B -m unittest discover -s tests/security -p test_macos_time_actions.py -v
           python3 -B -m unittest discover -s tests/security -p test_host_store.py -v
+          python3 -B -m unittest discover -s tests/security -p test_unix_operations.py -v
           python3 -B -m unittest discover -s tests/security -p test_lynis_isolation.py -v
           PDS_SECURITY_NATIVE_AUDIT=1 python3 -B -m unittest discover -s tests/security -p test_unix_assessment.py -v
 
@@ -244,8 +245,13 @@ jobs:
           sudo mkdir -m 0700 "$native_dir/offline" "$native_dir/tools" "$native_dir/output" "$native_dir/jq-offline" "$native_dir/jq" "$native_dir/scap-content"
           sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
           sudo install -m 0644 bash/common/security/*.py "$native_dir/bash/common/security/"
+          sudo install -m 0644 bash/common/security/profiles.sh "$native_dir/bash/common/security/"
+          if [[ "$(uname -s)" == Darwin ]]; then
+            sudo mkdir -p "$native_dir/darwin"
+            sudo install -m 0755 darwin/security.sh "$native_dir/darwin/"
+          fi
           sudo install -m 0644 bash/common/security/data/* "$native_dir/bash/common/security/data/"
-          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py tests/security/test_macos_time_actions.py tests/security/test_host_store.py "$native_dir/tests/security/"
+          sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py tests/security/test_macos_time_actions.py tests/security/test_host_store.py tests/security/test_unix_operations.py "$native_dir/tests/security/"
           sudo env PDS_SECURITY_NATIVE_STORE_USER="$(id -un)" /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_host_store.py -v
           sudo install -m 0600 "$source_dir"/lynis-*.tar.gz "$native_dir/offline/"
           sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/lynis_bundle.py" stage "$native_dir/tools" --offline "$native_dir/offline"
@@ -259,6 +265,8 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$jq_source"
           sudo install -m 0600 "$jq_source"/jq-* "$native_dir/jq-offline/"
           sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/dependencies.py" stage-jq "$native_dir/jq" --offline "$native_dir/jq-offline"
+          sudo env PDS_SECURITY_NATIVE_COMMAND=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE="$native_dir/offline" PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" \
+            /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_operations.py -v
           native_scap=""
           if [[ "$(uname -s)" == Linux ]]; then
             package_dir="$(mktemp -d "$RUNNER_TEMP/pds-scap-elevated.XXXXXX")"

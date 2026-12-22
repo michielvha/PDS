@@ -19,6 +19,10 @@ class UnsupportedHost(ValueError):
     """The native operating system is outside the declared target matrix."""
 
 
+class UnsupportedProvider(ValueError):
+    """The selected provider lacks a qualified local adapter."""
+
+
 def local_host(role, host_id):
     system = platform.system()
     architecture = platform.machine()
@@ -92,7 +96,7 @@ def read_json(path):
         return json.loads(directory.read(path.name))
 
 
-def policy_input(policy_path, host_path, exceptions_path, today):
+def policy_payload(policy_path, host, exceptions_path, today):
     with TrustedDirectory(DATA) as directory:
         matrix = json.loads(directory.read("support-matrix.json"))
         catalogue_bytes = directory.read("controls.json")
@@ -103,9 +107,13 @@ def policy_input(policy_path, host_path, exceptions_path, today):
         directory.read("resolve-policy.jq")
     return {
         "matrix": matrix, "catalogue": catalogue, "catalogue_digest": hashlib.sha256(catalogue_bytes).hexdigest(),
-        "sources": sources, "host": read_json(host_path),
+        "sources": sources, "host": host,
         "policy": read_json(policy_path), "exceptions": read_json(exceptions_path), "today": today,
     }
+
+def policy_input(policy_path, host_path, exceptions_path, today):
+    return policy_payload(policy_path, read_json(host_path), exceptions_path, today)
+
 
 def discover_profiles(host):
     validate_host(host)
