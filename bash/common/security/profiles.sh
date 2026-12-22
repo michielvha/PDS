@@ -157,3 +157,10 @@ pds_security_resolve_policy() {
         *) return 2 ;;
     esac
 }
+
+# Public read-only security operations use the same structured result contract.
+pds_security() {
+    local data_dir
+    data_dir="$(pds_security_data_dir)" || return 3
+    pds_security_python "${data_dir%/data}/operations.py" "$@"
+}

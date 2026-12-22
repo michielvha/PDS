@@ -3,6 +3,8 @@
 import copy
 import json
 import os
+import platform
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -67,6 +69,40 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.seal(before.parent)
         self.assertEqual(loaded, self.reports.load(before, self.tools))
+
+    def test_checkout_security_command_verifies_reports_and_emits_operation_outcomes(self):
+        if os.geteuid() == 0:
+            self.skipTest("checkout CLI fixture uses the ordinary runner principal")
+        repository = SECURITY.parents[2]
+        if platform.system() == "Darwin":
+            command = [str(repository / "darwin/security.sh")]
+        else:
+            command = [str(repository / "packaging/bin/pds"), "security"]
+        environment = {**os.environ, "PDS_LIB_DIR": str(repository / "bash"), "PDS_SECURITY_TOOL_DIRECTORY": self.tools}
+
+        def invoke(*arguments):
+            process = subprocess.run([*command, *map(str, arguments)], env=environment,
+                                     capture_output=True, text=True, timeout=30, check=False)
+            result = json.loads(process.stdout)
+            self.assertEqual(1, result["schema_version"])
+            self.assertEqual(process.returncode, result["exit_code"])
+            return result
+
+        discovery = invoke("profiles", "--json")
+        self.assertIn(discovery["status"], ("success", "unsupported"))
+        if discovery["status"] == "success":
+            self.assertTrue(discovery["data"]["profiles"])
+            self.assertTrue(all(item["qualification"] == "required" for item in discovery["data"]["profiles"]))
+        before = self.seal(self.create_run("before"))
+        after = self.seal(self.create_run("after", 2), 2)
+        changed = invoke("diff", "--before", before, "--after", after, "--json")
+        self.assertEqual("success", changed["status"])
+        self.assertEqual("resolved_finding", changed["data"]["changes"][0]["change"])
+        invalid = invoke("diff", "--before", before, "--json")
+        self.assertEqual(("invalid", 2), (invalid["status"], invalid["exit_code"]))
+        (before.parent / "native/pds.json").write_bytes(b"changed")
+        rejected = invoke("--json", "diff", "--before", before, "--after", after)
+        self.assertEqual(("integrity_error", 3), (rejected["status"], rejected["exit_code"]))
 
     def test_changed_evidence_and_unrecorded_artifacts_refuse_comparison(self):
         before = self.seal(self.create_run("before"))

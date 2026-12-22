@@ -2,7 +2,6 @@
 
 import json
 import os
-import platform
 import uuid
 from datetime import datetime, timezone
 
@@ -13,31 +12,12 @@ import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
 from apt_packages import load_pins
 from dependencies import load_release_manifest
-from profile_discovery import DATA, discover_profiles, policy_input
+from profile_discovery import DATA, discover_profiles, local_host, policy_input
 from reports import checked_digest, encoded, filter_result, finish_assessment
 
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def local_host(role, host_id):
-    system = platform.system()
-    architecture = platform.machine()
-    if system == "Linux":
-        distribution = platform.freedesktop_os_release()
-        identifier = distribution["ID"]
-        release = "rolling" if identifier == "arch" else distribution.get("VERSION_ID", "")
-        if identifier in ("rocky", "ol"):
-            release = release.split(".", 1)[0]
-        identity = {"family": "linux", "distribution": identifier, "release": release,
-                    "architecture": {"x86_64": "amd64", "aarch64": "arm64"}.get(architecture, architecture)}
-    elif system == "Darwin":
-        identity = {"family": "macos", "release": platform.mac_ver()[0].split(".", 1)[0],
-                    "architecture": "x64" if architecture == "x86_64" else architecture}
-    else:
-        raise ValueError("Unsupported Unix assessment host")
-    return {"id": host_id, "role": role, **identity}
 
 
 def normalized_checks(rules, evidence):

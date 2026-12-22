@@ -5,6 +5,10 @@
 set -e
 
 PDS_LIB_DIR="${PDS_LIB_DIR:-/usr/share/pds}"
+if [[ "${1:-}" == security && "$EUID" -eq 0 && "$PDS_LIB_DIR" != /usr/share/pds ]]; then
+    printf '%s\n' 'Elevated packaged security operations require the installed PDS library.' >&2
+    exit 3
+fi
 
 # Read version from file if available, fallback to default
 if [ -r "${PDS_LIB_DIR}/VERSION" ]; then
@@ -30,6 +34,7 @@ COMMANDS:
     search <term>       Search for functions containing term
     show <function>     Show function source code
     bootstrap [stage]   Bootstrap this workstation (stage: all|base|stack|github|repos)
+    security            Discover security profiles and compare assessment evidence
 
 FUNCTION CATEGORIES:
     Software Installation:
@@ -435,6 +440,10 @@ case "${1:-help}" in
         ;;
     bootstrap)
         run_bootstrap "${2:-all}"
+        ;;
+    security)
+        shift
+        exec /usr/bin/python3 -E -s -B "$PDS_LIB_DIR/common/security/operations.py" "$@"
         ;;
     search)
         if [ $# -lt 2 ]; then

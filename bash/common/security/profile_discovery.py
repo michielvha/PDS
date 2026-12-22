@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import platform
 import re
 import sys
 from pathlib import Path
@@ -12,6 +13,29 @@ from dependencies import load_release_manifest
 
 
 DATA = Path(__file__).absolute().parent / "data"
+
+
+class UnsupportedHost(ValueError):
+    """The native operating system is outside the declared target matrix."""
+
+
+def local_host(role, host_id):
+    system = platform.system()
+    architecture = platform.machine()
+    if system == "Linux":
+        distribution = platform.freedesktop_os_release()
+        identifier = distribution["ID"]
+        release = "rolling" if identifier == "arch" else distribution.get("VERSION_ID", "")
+        if identifier in ("rocky", "ol"):
+            release = release.split(".", 1)[0]
+        identity = {"family": "linux", "distribution": identifier, "release": release,
+                    "architecture": {"x86_64": "amd64", "aarch64": "arm64"}.get(architecture, architecture)}
+    elif system == "Darwin":
+        identity = {"family": "macos", "release": platform.mac_ver()[0].split(".", 1)[0],
+                    "architecture": "x64" if architecture == "x86_64" else architecture}
+    else:
+        raise ValueError("Unsupported Unix assessment host")
+    return {"id": host_id, "role": role, **identity}
 
 
 def validate_host(host):
@@ -97,8 +121,10 @@ def discover_profiles(host):
         and host["architecture"] in target["architecture"]
         and ("edition" not in target or host.get("edition") in target["edition"])
     )]
+    if not matching:
+        raise UnsupportedHost("Unsupported host combination")
     if len(matching) != 1:
-        raise ValueError("Unsupported or ambiguous host combination")
+        raise ValueError("Ambiguous host combination in the trusted support matrix")
     target = matching[0]
     profiles = []
     for role in target["roles"]:

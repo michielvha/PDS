@@ -131,6 +131,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Package the canonical security policy data
+        run: |
+          mkdir -p pwsh/module/Private/Security/data
+          cp -a bash/common/security/data/. pwsh/module/Private/Security/data/
       - name: Publish the module
         uses: michielvha/publish-pwsh-module-action@1bf4e8db92c8eb2549a5a80d1fa13d829c142ec9 # v3.0.0
         with:

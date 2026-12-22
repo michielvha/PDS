@@ -6,6 +6,10 @@ on:
     paths:
       - 'bash/common/security/**'
       - 'pwsh/module/Private/Security/**'
+      - 'pwsh/module/Public/Security/**'
+      - 'pwsh/scripts/security.ps1'
+      - 'packaging/bin/pds'
+      - 'packaging/nfpm.yaml'
       - 'pwsh/tests/SecurityCompliance.Tests.ps1'
       - 'darwin/**'
       - 'tests/security/**'

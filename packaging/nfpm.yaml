@@ -29,6 +29,7 @@ platform: linux
 # Dependencies
 depends:
   - bash (>= 4.0)
+  - python3 (>= 3.10)
   - curl
   - wget
   - gpg
