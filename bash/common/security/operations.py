@@ -13,6 +13,7 @@ from host_identity import application_host_id
 from host_store import host_store_paths
 from profile_discovery import DATA, UnsupportedHost, UnsupportedProvider, discover_profiles, local_host, read_json, runtime_revision, validate_host
 from reports import REPORT_NAME, InvalidPolicy, compare, load
+from profile_materialization import materialized_path, select_profile
 from unix_assessment import audit as assess
 from unix_setup import setup as prepare, tool_directory
 from unix_remediation import plan as make_plan, apply as apply_plan, rollback as restore_plan
@@ -71,14 +72,18 @@ def selected_host(policy_path, host_id):
 
 
 def execute_setup(options):
-    if not options.policy:
-        return result("setup", "unsupported", "The selected built-in profile requires its qualified native policy inventory.")
+    profile = None
     try:
-        host = selected_host(options.policy, "setup")
+        if options.profile:
+            host, profile = select_profile(options.profile, "setup")
+        else:
+            host = selected_host(options.policy, "setup")
+    except (UnsupportedHost, UnsupportedProvider):
+        return result("setup", "unsupported", "The selected built-in profile is not qualified for this host.")
     except (OSError, KeyError, TypeError, ValueError):
         return result("setup", "invalid", "The custom security policy or native target is invalid.")
     try:
-        data = prepare(options.policy, host, options.offline)
+        data = prepare(options.policy, host, options.offline, profile=profile)
         return result("setup", "success", "The selected custom policy dependencies were verified.", data)
     except InvalidPolicy:
         return result("setup", "invalid", "The custom security policy is invalid or incompatible.")
@@ -95,21 +100,29 @@ def execute_setup(options):
 
 
 def execute_audit(options):
-    if not options.policy or options.target_user:
-        return result("audit", "unsupported", "The selected built-in policy or target-principal scope requires its qualified native adapter.")
+    if options.target_user:
+        return result("audit", "unsupported", "The selected target-principal scope requires its qualified native adapter.")
+    profile = None
     try:
         host_id = options.host_id or ("pds-" + application_host_id())
-        host = selected_host(options.policy, host_id)
+        if options.profile:
+            host, profile = select_profile(options.profile, host_id)
+        else:
+            host = selected_host(options.policy, host_id)
         if options.exceptions:
             read_json(options.exceptions)
+    except (UnsupportedHost, UnsupportedProvider):
+        return result("audit", "unsupported", "The selected built-in profile is not qualified for this host.")
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return result("audit", "invalid", "The policy or local host identity is invalid or incompatible.")
     try:
         tools = tool_directory()
         paths = host_store_paths()
-        report_path = assess(options.policy, options.exceptions or DATA / "empty-exceptions.json", host["role"], host_id,
+        policy_path = materialized_path(host, profile, tools) if profile is not None else options.policy
+        report_path = assess(policy_path, options.exceptions or DATA / "empty-exceptions.json", host["role"], host_id,
                              options.output, paths["lock"], tools, revision=runtime_revision(), lynis_directory=tools,
-                             openscap_directory=tools / "scap-content", binding_directory=paths["transactions"] if os.geteuid() == 0 else None)
+                             openscap_directory=tools / "scap-content", binding_directory=paths["transactions"] if os.geteuid() == 0 else None,
+                             require_native_selection=profile is not None)
         report = load(report_path, tools)
         status = {"satisfied": "success", "unsatisfied": "unsatisfied", "incomplete": "engine_error"}[report["policy_outcome"]]
         artifact = f"{report_path.parent.name}/{report_path.name}"

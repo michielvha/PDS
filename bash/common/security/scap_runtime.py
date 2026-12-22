@@ -118,6 +118,13 @@ def audit_native_profile(pins, content_directory, content_profile, destination):
                 raw = b""
                 result_size = 0
             normalized = parse_results(raw, inventory, code, elevated=os.geteuid() == 0)
+            estimated = inventory["selected_rules"]
+            observed = {rule["id"] for rule in normalized["rules"] if rule["selected"] is True}
+            selection_known = all(rule["selected"] is not None for rule in normalized["rules"])
+            normalized["selection_qualified"] = estimated is not None and selection_known and set(estimated) == observed
+            normalized["selected_rule_count"] = len(observed)
+            normalized["selection_mismatches"] = None if estimated is None else sorted(set(estimated) ^ observed)
+            normalized["selection_mismatch_count"] = None if estimated is None else len(normalized["selection_mismatches"])
             normalized["results_bytes"] = result_size
             native.write_new("normalized.json", json.dumps(normalized, indent=2).encode())
             content.verify()
@@ -157,7 +164,9 @@ def main():
                     summary = {"profile": result["profile"], "coverage": result["coverage"], "outcome": result["outcome"],
                                "exit_code": result["exit_code"], "errors": result["errors"],
                                "results_bytes": result["results_bytes"],
-                               "source_rule_count": len(result["rules"]), "assessment_counts": Counter(rule["assessment"] for rule in result["rules"])}
+                               "source_rule_count": len(result["rules"]), "assessment_counts": Counter(rule["assessment"] for rule in result["rules"]),
+                               "selection_qualified": result["selection_qualified"], "selected_rule_count": result["selected_rule_count"],
+                               "selection_mismatch_count": result["selection_mismatch_count"]}
                     print(json.dumps(summary, indent=2))
                     if result["coverage"] == "unavailable" or set(result["errors"]) - {"insufficient_privilege"}:
                         return 3

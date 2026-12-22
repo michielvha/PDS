@@ -104,6 +104,37 @@ class UnixOperationTests(unittest.TestCase):
         self.assertIn("native/host-binding.json", {item["path"] for item in report["artifacts"]})
         self.verify_approved_action(host, control, catalogue, tools, binding)
 
+    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_BUILTIN") == "1" and os.geteuid() == 0, "requires a native qualified Ubuntu scanner and disposable runner")
+    def test_builtin_profile_keeps_exact_native_selection_and_required_outcomes(self):
+        from host_identity import current_host_binding
+        from host_store import host_store_paths
+        from profile_discovery import discover_profiles, local_host
+        from reports import load_bound_report
+
+        host = local_host("server", "builtin-fixture")
+        profile = next(candidate for candidate in discover_profiles(host) if candidate["role"] == "server")
+        tools = Path(os.environ["PDS_SECURITY_TOOL_DIRECTORY"])
+        offline = Path(os.environ["PDS_SECURITY_NATIVE_COMMAND_OFFLINE"])
+        setup = self.command("setup", "--profile", profile["id"], "--offline", offline, "--json")
+        self.assertEqual(("success", 0), (setup["status"], setup["exit_code"]), setup)
+        self.assertEqual(profile["id"], setup["data"]["policy"])
+        self.assertEqual(["lynis", "openscap", "pds"], setup["data"]["providers"])
+        audit = self.command("audit", "--profile", profile["id"], "--output", self.output, "--host-id", host["id"], "--json")
+        self.assertIsNotNone(audit["artifact"], audit)
+        binding = current_host_binding(host_store_paths()["transactions"])
+        path = self.output / audit["artifact"]
+        report = load_bound_report(path, tools, binding)
+        self.assertEqual(profile["id"], report["policy"]["id"])
+        self.assertEqual({"pds", "lynis", "openscap"}, {provider["id"] for provider in report["providers"]})
+        normalized = json.loads((path.parent / "native/openscap/native/normalized.json").read_bytes())
+        self.assertTrue(normalized["selection_qualified"], normalized["selection_mismatch_count"])
+        selected = {rule["id"] for rule in normalized["rules"] if rule["selected"] is True}
+        required = {rule["id"] for rule in report["checks"] if rule["provider"] == "openscap" and rule["required"]}
+        self.assertEqual(selected, required)
+        self.assertTrue(required)
+        expected = {"satisfied": 0, "unsatisfied": 1, "incomplete": 3}
+        self.assertEqual(expected[report["policy_outcome"]], audit["exit_code"])
+
     def verify_approved_action(self, host, control, catalogue, tools, binding):
         from reports import checked_digest, load_bound_report
         from unix_actions import adapter_for

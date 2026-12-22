@@ -221,7 +221,7 @@ jobs:
   unix-elevated-assessment:
     name: Elevated Unix assessment (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -278,10 +278,15 @@ jobs:
             content_dir="$(cd "$content_dir" && pwd -P)"
             /usr/bin/python3 -E -s -B bash/common/security/scap_runtime.py "$content_dir"
             sudo install -m 0600 "$content_dir"/content/*.xml "$native_dir/scap-content/"
+            sudo install -m 0600 "$content_dir"/archive/*.tar.gz "$native_dir/offline/"
             native_scap="$native_dir/scap-content"
           fi
           sudo env PDS_SECURITY_NATIVE_AUDIT=1 PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" PDS_LYNIS_TOOL_DIRECTORY="$native_dir/tools" PDS_SCAP_CONTENT_DIRECTORY="$native_scap" \
             /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_assessment.py -v
+          if [[ "$(uname -s)" == Linux ]]; then
+            sudo env PDS_SECURITY_NATIVE_BUILTIN=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE="$native_dir/offline" PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" \
+              /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_operations.py -v
+          fi
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})

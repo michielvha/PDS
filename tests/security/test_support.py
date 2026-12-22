@@ -417,6 +417,21 @@ class ReleasePinTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Git blob"):
             replace(fixture, blob="a" * 40).verify(self.content)
 
+    def test_scap_profile_selection_resolves_inheritance_groups_and_clusters(self):
+        import xml.etree.ElementTree as ET
+        import scap_content
+        benchmark = ET.fromstring("""<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="benchmark">
+          <Profile id="base"><select idref="cluster" selected="true"/><select idref="disabled-group" selected="false"/></Profile>
+          <Profile id="child" extends="base"><select idref="excluded" selected="false"/><select idref="hidden-rule" selected="true"/></Profile>
+          <Group id="enabled-group"><Rule id="included" selected="false" cluster-id="cluster"/><Rule id="excluded" cluster-id="cluster"/></Group>
+          <Group id="disabled-group"><Rule id="hidden-rule"/></Group><Rule id="abstract-rule" abstract="true"/>
+        </Benchmark>""")
+        profile = benchmark.findall(scap_content.XCCDF + "Profile")[1]
+        self.assertEqual(["included"], scap_content.selected_rule_ids(benchmark, profile))
+        profile.set("extends", "child")
+        with self.assertRaises(ValueError):
+            scap_content.selected_rule_ids(benchmark, profile)
+
     def test_scap_member_acquisition_validates_stream_digest_and_complete_inventory(self):
         from dataclasses import replace
         from io import BytesIO
@@ -446,6 +461,7 @@ class ReleasePinTests(unittest.TestCase):
         self.assertEqual("fixture-ds.xml", result["artifact"])
         self.assertEqual(["rule-a", "rule-b"], result["rules"])
         self.assertEqual([{"id": "rule-a", "selected": True}], result["selections"])
+        self.assertEqual(["rule-a", "rule-b"], result["selected_rules"])
         self.assertEqual(data, (self.destination / result["artifact"]).read_bytes())
         self.assertFalse((self.root / "unrelated").exists())
         with self.assertRaises(FileExistsError):

@@ -13,6 +13,7 @@ from artifacts import OperationLock, TrustedDirectory
 from dependencies import MAX_ASSET_BYTES, load_release_manifest, stage_platform_jq, stage_release_asset
 from host_store import ensure_directory, host_store_paths, provision_host_store
 from profile_discovery import DATA, UnsupportedProvider, discover_profiles, policy_payload
+from profile_materialization import materialized_path
 from reports import filter_result
 from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastream
 from unix_assessment import timestamp
@@ -90,7 +91,7 @@ def prepare_openscap(host, candidate, tools, offline):
         return scap_runtime.inspect_runtime(pins, destination.path, [content])
 
 
-def setup(policy_path, host, offline=None):
+def setup(policy_path, host, offline=None, *, profile=None):
     candidates = next((profile["providers"] for profile in discover_profiles(host) if profile["role"] == host["role"]), None)
     if candidates is None:
         raise UnsupportedProvider("The selected local role has no matched policy providers")
@@ -99,9 +100,12 @@ def setup(policy_path, host, offline=None):
     paths = host_store_paths()
     with OperationLock(paths["lock"]), TrustedDirectory(tool_directory(provision=True), private=True) as tools:
         stage_platform_jq(tools.path, offline=offline)
-        payload = policy_payload(policy_path, host, DATA / "empty-exceptions.json", timestamp().split("T")[0])
-        resolved = filter_result(tools.path, payload, filter_name="resolve-policy.jq")
-        selected = {provider["id"] for provider in resolved["policy"]["providers"]}
+        if profile is not None:
+            selected = {provider["id"] for provider in profile["providers"]}
+        else:
+            payload = policy_payload(policy_path, host, DATA / "empty-exceptions.json", timestamp().split("T")[0])
+            resolved = filter_result(tools.path, payload, filter_name="resolve-policy.jq")
+            selected = {provider["id"] for provider in resolved["policy"]["providers"]}
         if selected - {"pds", "lynis", "openscap"}:
             raise UnsupportedProvider("The selected policy contains a provider without a qualified setup adapter")
         for candidate in candidates:
@@ -112,4 +116,9 @@ def setup(policy_path, host, offline=None):
                 lynis_bundle.qualify_version(tools.path)
             elif candidate["id"] == "openscap":
                 prepare_openscap(host, candidate, tools, offline)
+        if profile is not None:
+            with ensure_directory(tools, "profiles", 0o700) as policies:
+                generated = materialized_path(host, profile, tools.path, directory=policies)
+                payload = policy_payload(generated, host, DATA / "empty-exceptions.json", timestamp().split("T")[0])
+                resolved = filter_result(tools.path, payload, filter_name="resolve-policy.jq")
         return {"policy": resolved["policy"]["id"], "providers": sorted(selected)}

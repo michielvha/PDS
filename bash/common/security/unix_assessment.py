@@ -73,18 +73,20 @@ def collect_lynis(host, directory, tool_directory, execution_directory):
             "outcome": result["outcome"], "coverage": result["coverage"], "checks": normalized_checks(result["rules"], evidence)}
 
 
-def collect_openscap(host, candidate, directory, content_directory):
+def collect_openscap(host, candidate, directory, content_directory, require_native_selection=False):
     pins = [pin for pin in load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
     scanner = scap_runtime.installed_scanner_pin(pins)
     content = candidate["native_content"]
     result = scap_runtime.audit_native_profile(pins, content_directory, content, directory.path)
+    if require_native_selection and not result["selection_qualified"]:
+        raise ValueError("The native OpenSCAP selection differs from the built-in policy inventory")
     return {"id": "openscap", "version": scanner.version, "source_version": content["source_release"], "profile": result["profile"],
             "content_digest": result["content_sha256"], "outcome": result["outcome"], "coverage": result["coverage"],
             "checks": normalized_checks(result["rules"], "native/openscap/native/normalized.json")}
 
 
 def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools, *, revision, lynis_directory=None,
-          openscap_directory=None, ssh_scope=None, lock_owner=0, binding_directory=None):
+          openscap_directory=None, ssh_scope=None, lock_owner=0, binding_directory=None, require_native_selection=False):
     """Run machine-scope assessment with explicitly provisioned dependencies.
 
     This coordinator is internal until the supported provider and principal
@@ -128,7 +130,7 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
                         result = collect_lynis(host, directory, lynis_directory, execution.path)
                     elif provider_id == "openscap" and openscap_directory is not None:
                         candidate = next(item for item in candidates if item["id"] == provider_id)
-                        result = collect_openscap(host, candidate, directory, openscap_directory)
+                        result = collect_openscap(host, candidate, directory, openscap_directory, require_native_selection)
                     else:
                         raise UnsupportedProvider("The requested assessment provider lacks a qualified local adapter or provisioned dependency")
                     providers.append(result)

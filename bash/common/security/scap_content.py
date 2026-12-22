@@ -13,6 +13,69 @@ MAX_DATASTREAM_BYTES = 64 * 1024 * 1024
 XCCDF = "{http://checklists.nist.gov/xccdf/1.2}"
 
 
+def native_boolean(value):
+    if value not in ("true", "false", "1", "0"):
+        raise ValueError("Invalid XCCDF selection attribute")
+    return value in ("true", "1")
+
+
+def selected_rule_ids(benchmark, profile):
+    """Resolve explicit profile selectors and ancestor selection in pinned XML."""
+    nodes = {}
+    clusters = {}
+
+    def collect(parent, ancestors):
+        for item in parent:
+            if item.tag not in (XCCDF + "Group", XCCDF + "Rule"):
+                continue
+            identifier = item.get("id")
+            if not identifier or identifier in nodes:
+                raise ValueError("Invalid XCCDF group or rule identity")
+            nodes[identifier] = (item, tuple(ancestors))
+            cluster = item.get("cluster-id")
+            if cluster:
+                clusters.setdefault(cluster, []).append(identifier)
+            if item.tag == XCCDF + "Group":
+                collect(item, (*ancestors, identifier))
+
+    collect(benchmark, ())
+    profiles = {item.get("id"): item for item in benchmark.findall(XCCDF + "Profile")}
+    chain = []
+    seen = set()
+    current = profile
+    while current is not None:
+        identifier = current.get("id")
+        if not identifier or identifier in seen:
+            raise ValueError("Ambiguous XCCDF profile inheritance")
+        seen.add(identifier)
+        chain.append(current)
+        parent = current.get("extends")
+        if parent and parent not in profiles:
+            raise ValueError("Missing parent XCCDF profile")
+        current = profiles[parent] if parent else None
+    selected = {identifier: native_boolean(item.get("selected", "true")) for identifier, (item, _) in nodes.items()}
+    for current in reversed(chain):
+        local = set()
+        for directive in current.findall(XCCDF + "select"):
+            reference = directive.get("idref")
+            if not reference or reference in local or (reference in nodes and reference in clusters):
+                raise ValueError("Ambiguous XCCDF selection directive")
+            local.add(reference)
+            targets = [reference] if reference in nodes else clusters.get(reference)
+            if not targets:
+                raise ValueError("XCCDF selection directive has no verified group or rule target")
+            value = native_boolean(directive.get("selected"))
+            for target in targets:
+                selected[target] = value
+    active = []
+    for identifier, (item, ancestors) in nodes.items():
+        if item.tag != XCCDF + "Rule" or native_boolean(item.get("abstract", "false")):
+            continue
+        if selected[identifier] and all(selected[parent] for parent in ancestors):
+            active.append(identifier)
+    return active
+
+
 def inspect_datastream(data, content):
     """List the benchmark rules and profile directives from verified bytes.
 
@@ -48,6 +111,10 @@ def inspect_datastream(data, content):
             raise ValueError("Invalid or conflicting XCCDF profile selection directive")
         seen.add(rule_id)
         selections.append({"id": rule_id, "selected": selected in ("true", "1")})
+    try:
+        selected_rules = selected_rule_ids(benchmark, profile)
+    except ValueError:
+        selected_rules = None
     return {
         "sha256": digest,
         "benchmark_id": content["benchmark_id"],
@@ -55,6 +122,7 @@ def inspect_datastream(data, content):
         "extends": profile.get("extends"),
         "rules": rule_ids,
         "selections": selections,
+        "selected_rules": selected_rules,
     }
 
 

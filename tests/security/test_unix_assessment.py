@@ -114,6 +114,9 @@ class UnixAssessmentTests(unittest.TestCase):
         self.assertFalse(any("lynis-runtime" in artifact["path"] for artifact in result["artifacts"]))
         if openscap:
             self.assertIn("native/openscap/native/result.xml", [artifact["path"] for artifact in result["artifacts"]])
+            selection = json.loads((report_path.parent / "native/openscap/native/normalized.json").read_bytes())
+            self.assertTrue(selection["selection_qualified"], f"Native selection mismatch: {selection['selection_mismatch_count']} {str(selection['selection_mismatches'])[:500]}")
+            self.assertGreater(selection["selected_rule_count"], 0)
 
 
 if __name__ == "__main__":
