@@ -35,7 +35,7 @@ Choose the listed profile for the host's actual release, architecture, edition a
 | Windows | PDS native controls, signed HardeningKitty findings and official Microsoft Security Compliance Toolkit reference policies |
 | macOS | PDS native controls, Lynis advisory inventory and release-matched macOS Security Compliance Project checks for an explicitly selected qualified user |
 
-Each provider has its own assessed rule inventory and coverage. A native tool or profile mismatch, unavailable user scope, or unqualified managed state must remain visible in the report. Built-in policies preserve excluded rule identities. An independently observed stricter setting may satisfy the PDS rule while still differing from a publisher's exact reference value.
+Each provider has its own assessed rule inventory and coverage. A native tool or profile mismatch, unavailable user scope, or unqualified managed state must remain visible in the report. Built-in policies preserve excluded rule identities. An independently observed stricter setting may satisfy the PDS rule while still differing from a publisher's exact reference value. The container, Kubernetes, virtualization and VPN role overlays retain the original forwarding-related benchmark checks as selected advisories. This preserves the workload requirement and the publisher result. Other network findings remain subject to the selected policy and explicit exceptions.
 
 ## Prepare and assess
 

@@ -23,9 +23,9 @@ def select_profile(profile_id, host_id):
     host["role"] = candidate["role"]
     linux = host["family"] == "linux"
     apt = (linux and (host["distribution"], host["release"]) in (("ubuntu", "22.04"), ("ubuntu", "24.04"), ("debian", "12"), ("debian", "13"))
-           and host["architecture"] == "amd64" and host["role"] in ("workstation", "server"))
+           and host["architecture"] == "amd64" and host["role"] in ("workstation", "server", "container", "kubernetes"))
     fedora = (linux and host["distribution"] == "fedora" and host["release"] == "43" and host["architecture"] == "amd64"
-              and host["role"] in ("workstation", "server"))
+              and host["role"] in ("workstation", "server", "container", "virtualization", "vpn"))
     oracle = (linux and host["distribution"] == "ol" and host["release"] == "9"
               and host["architecture"] in ("amd64", "arm64") and host["role"] == "server")
     rocky = (linux and host["distribution"] == "rocky" and host["release"] == "9" and host["architecture"] == "amd64" and host["role"] == "server")
@@ -70,8 +70,9 @@ def materialize(host, profile, tools):
             if not inventory["selected_rules"]:
                 raise UnsupportedProvider("The verified native profile has no independently resolved selection")
             selected = set(inventory["selected_rules"])
+            advisory = {rule for item in profile.get("role_advisories", []) if item["provider"] == "openscap" for rule in item["rules"]}
             providers.append({"id": "openscap", "profile": inventory["profile_id"], "version": content["source_release"], "digest": inventory["sha256"]})
-            rules.extend(source_rule("openscap", rule, selected=rule in selected, required=rule in selected) for rule in inventory["rules"])
+            rules.extend(source_rule("openscap", rule, selected=rule in selected, required=rule in selected and rule not in advisory) for rule in inventory["rules"])
         elif identifier == "mscp":
             prepared = mscp_provider.prepared(host, tools)
             content = prepared["content"]

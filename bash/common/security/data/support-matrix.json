@@ -585,5 +585,22 @@
         }
       ]
     }
+  ],
+  "role_advisories": [
+    {
+      "roles": [
+        "container",
+        "kubernetes",
+        "virtualization",
+        "vpn"
+      ],
+      "provider": "openscap",
+      "rules": [
+        "xccdf_org.ssgproject.content_rule_sysctl_net_ipv4_ip_forward",
+        "xccdf_org.ssgproject.content_rule_sysctl_net_ipv6_conf_all_forwarding",
+        "xccdf_org.ssgproject.content_rule_sysctl_net_ipv6_conf_default_forwarding"
+      ],
+      "reason": "The explicitly selected workload can require IP forwarding. These source findings remain advisory and retain their original native outcomes. Workload routing ownership requires review before changes."
+    }
   ]
 }

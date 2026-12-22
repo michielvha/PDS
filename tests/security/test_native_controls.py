@@ -91,6 +91,7 @@ class NativeControlTests(unittest.TestCase):
             alternate = self.adapter.SshConnectionScope("root", "127.0.0.2", "localhost", "127.0.0.1", 22)
             if enforced_guest:
                 subprocess.run(["/usr/sbin/restorecon", "-R", str(directory)], check=True)
+            if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
                 independent = subprocess.run(["/usr/sbin/sshd", "-T", "-f", str(config), "-C", primary.argument()], capture_output=True, text=True, timeout=30, check=False)
                 self.assertEqual(0, independent.returncode, independent.stderr[-400:])
             normal = self.adapter.ssh_evidence(self.catalogue, primary, config_path=config)

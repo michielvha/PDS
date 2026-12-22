@@ -66,6 +66,21 @@ class SupportTests(unittest.TestCase):
                 self.assertEqual(roles, {profile["role"] for profile in profiles})
                 self.assertTrue(all(profile["qualification"] == "required" for profile in profiles))
 
+    def test_workload_role_advisories_preserve_explicit_forwarding_findings(self):
+        sys.path.insert(0, str(SECURITY_ROOT))
+        try:
+            from profile_discovery import discover_profiles
+            profiles = discover_profiles(ubuntu_host("container"))
+        finally:
+            sys.path.remove(str(SECURITY_ROOT))
+        server = next(profile for profile in profiles if profile["role"] == "server")
+        workload = next(profile for profile in profiles if profile["role"] == "container")
+        self.assertEqual([], server["role_advisories"])
+        advisory = workload["role_advisories"][0]
+        self.assertEqual("openscap", advisory["provider"])
+        self.assertIn("xccdf_org.ssgproject.content_rule_sysctl_net_ipv4_ip_forward", advisory["rules"])
+        self.assertTrue(advisory["reason"])
+
     def test_candidate_profiles_expose_exact_benchmark_content_and_role(self):
         def provider(host, role, provider_id):
             result = self.run_function("pds_security_profiles", self.write_json("host.json", host))

@@ -11,6 +11,8 @@ class SecurityWorkflowTests(unittest.TestCase):
         workflow_path = Path(__file__).resolve().parents[2] / ".github/workflows/security-checks.yml"
         workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
         self.assertEqual({"contents": "read"}, workflow["permissions"])
+        self.assertEqual("security-compliance-${{ github.ref }}", workflow["concurrency"]["group"])
+        self.assertTrue(workflow["concurrency"]["cancel-in-progress"])
         unix = workflow["jobs"]["unix-native"]["strategy"]["matrix"]["include"]
         self.assertEqual({"ubuntu-22.04", "ubuntu-24.04", "macos-26", "macos-26-intel", "xcode-27"}, {case["runner"] for case in unix})
         native_controls = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Verify the independent native PDS control reads")

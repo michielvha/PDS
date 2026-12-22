@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: security-compliance-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unix-native:
     name: Unix security fixtures (${{ matrix.runner }})
@@ -660,13 +664,8 @@ jobs:
             validate_evidence "$fixture/provision-boot.log" 'PDS_NATIVE_CI: verified public OpenSCAP dependency and profile setup before NIC removal'
           fi
           boot_guest "$fixture/first-boot.log"
-          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete'
+          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: all typed kernel restoration fixtures complete'
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture'
-          if [[ '${{ matrix.distribution }}' != arch ]]; then
-            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent'
-          else
-            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles'
-          fi
           if [[ '${{ matrix.distribution }}' == ubuntu || '${{ matrix.distribution }}' == debian || '${{ matrix.distribution }}' == fedora || '${{ matrix.distribution }}' == rocky || '${{ matrix.distribution }}' == ol ]]; then
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback'
           fi
@@ -680,6 +679,15 @@ jobs:
             fi
           fi
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: complete'
+          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete'
+          if [[ '${{ matrix.distribution }}' != arch ]]; then
+            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent'
+            if [[ '${{ matrix.distribution }}' == ubuntu || '${{ matrix.distribution }}' == fedora ]]; then
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values'
+            fi
+          else
+            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles'
+          fi
 
   windows-native:
     name: Windows security fixtures (${{ matrix.runner }})

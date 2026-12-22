@@ -182,6 +182,7 @@ def discover_profiles(host):
             "family": host["family"], "distribution": host.get("distribution"), "edition": host.get("edition"),
             "release": host["release"], "architecture": host["architecture"], "role": role,
             "providers": [provider_candidate(provider, host["release"], role, sources) for provider in target["providers"]],
+            "role_advisories": [{key: advisory[key] for key in ("provider", "rules", "reason")} for advisory in matrix.get("role_advisories", []) if role in advisory["roles"]],
             "qualification": "required",
         })
     return profiles

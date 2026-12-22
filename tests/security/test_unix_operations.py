@@ -174,6 +174,43 @@ class UnixOperationTests(unittest.TestCase):
         expected = {"satisfied": 0, "unsatisfied": 1, "incomplete": 3}
         self.assertEqual(expected[report["policy_outcome"]], audit["exit_code"])
 
+    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_WORKLOAD_PROFILE") == "1" and os.geteuid() == 0, "requires a disposable native Linux workload-policy fixture")
+    def test_workload_policy_preserves_forwarding_observations_and_required_selection(self):
+        from host_identity import current_host_binding
+        from host_store import host_store_paths
+        from profile_discovery import discover_profiles, local_host
+        from native_controls import read_linux_sysctl
+        from reports import load_bound_report
+
+        tools = Path(os.environ["PDS_SECURITY_TOOL_DIRECTORY"])
+        offline = Path(os.environ["PDS_SECURITY_NATIVE_COMMAND_OFFLINE"])
+        binding = current_host_binding(host_store_paths()["transactions"])
+        original = {key: read_linux_sysctl(key) for key in ("net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")}
+        local = local_host("server", "workload-policy-fixture")
+        profiles = [profile for profile in discover_profiles(local) if profile.get("role_advisories")]
+        self.assertTrue(profiles)
+        for profile in profiles:
+            with self.subTest(role=profile["role"]):
+                setup = self.command("setup", "--profile", profile["id"], "--offline", offline, "--json")
+                self.assertEqual(0, setup["exit_code"], setup)
+                audit = self.command("audit", "--profile", profile["id"], "--output", self.output, "--host-id", local["id"], "--json")
+                self.assertIsNotNone(audit["artifact"], audit)
+                report_path = self.output / audit["artifact"]
+                report = load_bound_report(report_path, tools, binding)
+                self.assertEqual(profile["role"], report["host"]["role"])
+                native = json.loads((report_path.parent / "native/openscap/native/normalized.json").read_bytes())
+                self.assertTrue(native["selection_qualified"])
+                advisory = {rule for item in profile["role_advisories"] for rule in item["rules"]}
+                selected = {rule["id"] for rule in native["rules"] if rule["selected"] is True}
+                choices = {check["id"]: check for check in report["checks"] if check["provider"] == "openscap"}
+                self.assertTrue(set(choices) & advisory)
+                for rule in selected & advisory:
+                    self.assertTrue(choices[rule]["selected"])
+                    self.assertFalse(choices[rule]["required"])
+                    self.assertEqual(next(item["assessment"] for item in native["rules"] if item["id"] == rule), choices[rule]["assessment"])
+                self.assertEqual(selected - advisory, {check["id"] for check in choices.values() if check["required"]})
+                self.assertEqual(original, {key: read_linux_sysctl(key) for key in original})
+
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_ARCH") == "1" and os.geteuid() == 0, "requires a disposable native Arch runner")
     def test_generic_arch_profile_retains_native_and_advisory_inventories(self):
         from host_identity import current_host_binding

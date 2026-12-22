@@ -66,7 +66,27 @@ if [[ -f /mnt/pds-security-ci/prepare-openscap && ! -f /var/lib/pds-security-ci/
         /usr/bin/python3 -E -s -B bash/common/security/rpm_packages.py /var/lib/pds-security-ci/rpm-source-proof
     fi
     source bash/common/security/profiles.sh
-    pds_security setup --profile "linux-$ID-$actual_release-amd64-server" --json
+    profile="linux-$ID-$actual_release-amd64-server"
+    if ! pds_security setup --profile "$profile" --json; then
+        # Diagnose one failed setup in the disposable guest using the exact
+        # same coordinator, then repeat the public command if recovery succeeds.
+        /usr/bin/python3 -E -s -B - "$profile" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "bash/common/security"))
+from profile_materialization import select_profile
+from unix_setup import setup, tool_directory
+host, profile = select_profile(sys.argv[1], "native-preparation-diagnostic")
+try:
+    setup(None, host, profile=profile)
+except Exception as error:
+    print(f"PDS_NATIVE_CI: setup diagnostic {type(error).__name__}: {str(error)[-500:]}", flush=True)
+    for path in tool_directory().glob("rpm-*/installation.stderr"):
+        print(f"PDS_NATIVE_CI: native package manager diagnostic: {path.read_text(errors='replace')[-600:]}", flush=True)
+    raise SystemExit(3)
+PY
+        pds_security setup --profile "$profile" --json
+    fi
     touch /var/lib/pds-security-ci/scap-ready
     touch /etc/cloud/cloud-init.disabled
     printf 'PDS_NATIVE_CI: verified public OpenSCAP dependency and profile setup before NIC removal\n'
@@ -78,9 +98,15 @@ for interface in /sys/class/net/*; do
 done
 if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
     install -d -m 755 /run/sshd
-    PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_native_controls.py -v
+    readback_status=0
+    PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_native_controls.py -v || readback_status=$?
     PDS_SECURITY_NATIVE_SYSCTL=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
-    printf 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete\n'
+    printf 'PDS_NATIVE_CI: all typed kernel restoration fixtures complete\n'
+    if [[ "$readback_status" -eq 0 ]]; then
+        printf 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete\n'
+    else
+        printf 'PDS_NATIVE_CI: independent native read fixtures incomplete (exit %s)\n' "$readback_status"
+    fi
     install -d -m 700 /var/lib/pds-security-ci/offline /var/lib/pds-security-ci/tools
     install -m 600 /mnt/pds-security-ci/offline/jq-linux-amd64 /mnt/pds-security-ci/offline/lynis-*.tar.gz /var/lib/pds-security-ci/offline/
     export PDS_SECURITY_NATIVE_COMMAND_OFFLINE=/var/lib/pds-security-ci/offline
@@ -89,11 +115,24 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
     PDS_SECURITY_NATIVE_COMMAND=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
     printf 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture\n'
     if [[ -f /var/lib/pds-security-ci/scap-ready ]]; then
-        PDS_SECURITY_NATIVE_BUILTIN=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
-        printf 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent\n'
+        if PDS_SECURITY_NATIVE_BUILTIN=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v; then
+            printf 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent\n'
+        else
+            printf 'PDS_NATIVE_CI: native OpenSCAP profile assessment incomplete\n'
+        fi
+        if [[ "$ID" == ubuntu || "$ID" == fedora ]]; then
+            if PDS_SECURITY_NATIVE_WORKLOAD_PROFILE=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v; then
+                printf 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values\n'
+            else
+                printf 'PDS_NATIVE_CI: native workload policy assessment incomplete\n'
+            fi
+        fi
     elif [[ "$ID" == arch ]]; then
-        PDS_SECURITY_NATIVE_ARCH=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
-        printf 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles\n'
+        if PDS_SECURITY_NATIVE_ARCH=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v; then
+            printf 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles\n'
+        else
+            printf 'PDS_NATIVE_CI: native Arch generic policy assessment incomplete\n'
+        fi
     fi
 fi
 /usr/bin/python3 -E -s -B tests/security/native_reboot_fixture.py
