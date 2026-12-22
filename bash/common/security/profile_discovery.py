@@ -96,7 +96,18 @@ def read_json(path):
         return json.loads(directory.read(path.name))
 
 
-def policy_payload(policy_path, host, exceptions_path, today):
+def runtime_revision():
+    digest = hashlib.sha256()
+    for directory_path in (DATA.parent, DATA):
+        with TrustedDirectory(directory_path) as directory:
+            for name in sorted(os.listdir(directory.fd)):
+                if directory_path == DATA or name.endswith((".py", ".sh")):
+                    raw = directory.read(name, max_bytes=8 * 1024 * 1024)
+                    digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(raw).digest())
+    return "sha256-" + digest.hexdigest()
+
+
+def policy_documents(host, policy, exceptions, today):
     with TrustedDirectory(DATA) as directory:
         matrix = json.loads(directory.read("support-matrix.json"))
         catalogue_bytes = directory.read("controls.json")
@@ -108,8 +119,12 @@ def policy_payload(policy_path, host, exceptions_path, today):
     return {
         "matrix": matrix, "catalogue": catalogue, "catalogue_digest": hashlib.sha256(catalogue_bytes).hexdigest(),
         "sources": sources, "host": host,
-        "policy": read_json(policy_path), "exceptions": read_json(exceptions_path), "today": today,
+        "policy": policy, "exceptions": exceptions, "today": today,
     }
+
+def policy_payload(policy_path, host, exceptions_path, today):
+    return policy_documents(host, read_json(policy_path), read_json(exceptions_path), today)
+
 
 def policy_input(policy_path, host_path, exceptions_path, today):
     return policy_payload(policy_path, read_json(host_path), exceptions_path, today)

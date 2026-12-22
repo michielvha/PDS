@@ -34,9 +34,21 @@ class Conflict(ValueError):
 class RecoveryRequired(RuntimeError):
     """The recorded transaction must be reconciled before further changes."""
 
+    def __init__(self, message, transaction_id=None):
+        super().__init__(message)
+        self.transaction_id = transaction_id
+
 
 class TransactionFailed(RuntimeError):
     """An action failed and recorded changes were restored."""
+
+    def __init__(self, message, transaction_id=None):
+        super().__init__(message)
+        self.transaction_id = transaction_id
+
+
+class UnknownTransaction(ValueError):
+    """The requested transaction does not exist in the private local ledger."""
 
 
 def canonical(value):
@@ -131,10 +143,11 @@ class TransactionStore:
     Both are internal implementation dependencies, never values read from plans.
     """
 
-    def __init__(self, state_directory, lock_path, context, adapter_for, *, owner_uid=0):
+    def __init__(self, state_directory, lock_path, context, adapter_for, *, owner_uid=0, recovery_context=None):
         self.state_directory = state_directory
         self.lock_path = lock_path
         self.context = context
+        self.recovery_context = recovery_context if recovery_context is not None else context
         self.adapter_for = adapter_for
         self.owner_uid = owner_uid
 
@@ -176,7 +189,7 @@ class TransactionStore:
             self.adapter_for(action).validate(action)
 
     def check_context(self, plan, *, restore=False):
-        current = self.context()
+        current = self.recovery_context() if restore else self.context()
         fields = ("host_binding", "scope") if restore else CONTEXT_FIELDS
         if any(field not in current or not equal(current[field], plan[field]) for field in fields):
             raise Conflict("The host, principal or approved plan binding changed")
@@ -193,25 +206,30 @@ class TransactionStore:
         if not equal(require_snapshot(adapter.read(action)), action["before"]):
             raise Conflict("The approved native action precondition changed")
 
+    def register_plan_locked(self, directory, ledger, plan):
+        """Record a prepared plan while the caller already holds the host lock."""
+        self.validate_plan(plan)
+        unresolved = next((record for record in ledger.transactions.values() if record["state"] in UNRESOLVED), None)
+        if unresolved is not None:
+            raise RecoveryRequired("An earlier transaction remains unresolved", unresolved["transaction_id"])
+        self.check_preconditions(plan, ledger)
+        raw = canonical(plan)
+        if len(raw) > MAX_LEDGER_BYTES:
+            raise ValueError("Approved plan exceeds the administrative record limit")
+        name = f"plan-{plan['plan_id']}.json"
+        try:
+            existing = directory.read(name, max_bytes=MAX_LEDGER_BYTES)
+        except FileNotFoundError:
+            directory.write_new(name, raw)
+        else:
+            if existing != raw:
+                raise Conflict("A different plan already has this identity")
+        return hashlib.sha256(raw).hexdigest()
+
     def register_plan(self, plan):
         """Persist the PDS-generated plan after verifying its current bindings."""
-        self.validate_plan(plan)
         with self.locked() as (directory, ledger):
-            if any(record["state"] in UNRESOLVED for record in ledger.transactions.values()):
-                raise RecoveryRequired("An earlier transaction remains unresolved")
-            self.check_preconditions(plan, ledger)
-            raw = canonical(plan)
-            if len(raw) > MAX_LEDGER_BYTES:
-                raise ValueError("Approved plan exceeds the administrative record limit")
-            name = f"plan-{plan['plan_id']}.json"
-            try:
-                existing = directory.read(name, max_bytes=MAX_LEDGER_BYTES)
-            except FileNotFoundError:
-                directory.write_new(name, raw)
-            else:
-                if existing != raw:
-                    raise Conflict("A different plan already has this identity")
-            return hashlib.sha256(raw).hexdigest()
+            return self.register_plan_locked(directory, ledger, plan)
 
     def read_plan(self, directory, plan_id, approved_digest):
         require_id(plan_id)
@@ -239,11 +257,16 @@ class TransactionStore:
                             raise Conflict("The verified transaction state changed")
                     return copy.deepcopy(prior)
                 if prior["state"] in UNRESOLVED:
-                    self.restore_transaction(ledger, prior, plan)
-                    raise TransactionFailed("The interrupted transaction was restored; a fresh plan is required")
+                    try:
+                        self.restore_transaction(ledger, prior, plan)
+                    except RecoveryRequired as recovery:
+                        recovery.transaction_id = prior["transaction_id"]
+                        raise
+                    raise TransactionFailed("The interrupted transaction was restored; a fresh plan is required", prior["transaction_id"])
                 raise Conflict("This plan already has a finished unsuccessful transaction")
-            if any(record["state"] in UNRESOLVED for record in ledger.transactions.values()):
-                raise RecoveryRequired("An earlier transaction remains unresolved")
+            unresolved = next((record for record in ledger.transactions.values() if record["state"] in UNRESOLVED), None)
+            if unresolved is not None:
+                raise RecoveryRequired("An earlier transaction remains unresolved", unresolved["transaction_id"])
             self.check_preconditions(plan, ledger)
             transaction_id = "tx-" + uuid.uuid4().hex
             transaction = {"schema_version": 1, "transaction_id": transaction_id, "plan_id": plan_id, "plan_digest": approved_digest,
@@ -268,9 +291,16 @@ class TransactionStore:
                         raise Conflict("Independent native verification failed")
                     entry.update(state="verified", after=after, verification="Independent native state verified")
                     ledger.update(transaction)
+            except KeyboardInterrupt as interruption:
+                interruption.transaction_id = transaction_id
+                raise
             except Exception as failure:
-                self.restore_transaction(ledger, transaction, plan)
-                raise TransactionFailed(f"Transaction {transaction_id} was restored after an action failure") from failure
+                try:
+                    self.restore_transaction(ledger, transaction, plan)
+                except RecoveryRequired as recovery:
+                    recovery.transaction_id = transaction_id
+                    raise
+                raise TransactionFailed(f"Transaction {transaction_id} was restored after an action failure", transaction_id) from failure
             ledger.update(transaction, "verified")
             return copy.deepcopy(transaction)
 
@@ -341,7 +371,7 @@ class TransactionStore:
         with self.locked() as (directory, ledger):
             transaction = ledger.transactions.get(transaction_id)
             if transaction is None:
-                raise ValueError("Unknown transaction identity")
+                raise UnknownTransaction("Unknown transaction identity")
             plan = self.read_plan(directory, transaction["plan_id"], transaction["plan_digest"])
             self.validate_transaction(transaction, plan, transaction["plan_digest"])
             self.check_context(plan, restore=True)

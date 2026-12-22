@@ -166,6 +166,16 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(original, self.adapter.state)
         self.assertEqual({}, self.ledger()["owners"])
 
+    def test_failed_apply_restores_with_native_binding_when_policy_context_changed(self):
+        original = copy.deepcopy(self.adapter.state)
+        self.store.recovery_context = lambda: {key: copy.deepcopy(self.context[key]) for key in ("host_binding", "scope")}
+        digest = self.store.register_plan(self.plan("plan-1"))
+        self.adapter.on_apply = lambda _: self.context["policy"].__setitem__("revision", "changed")
+        with self.assertRaises(self.transactions.TransactionFailed):
+            self.store.apply("plan-1", digest)
+        self.assertEqual(original, self.adapter.state)
+        self.assertEqual({}, self.ledger()["owners"])
+
     def test_external_change_between_actions_is_preserved(self):
         digest = self.store.register_plan(self.plan("plan-1"))
         external = {"present": True, "value": 0, "metadata": {"external": True}}

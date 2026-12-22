@@ -1,20 +1,22 @@
 """Versioned PDS security operation results for the local Unix entry points."""
 
 import argparse
-import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-from artifacts import OperationBusy, TrustedDirectory
+from artifacts import OperationBusy
 from host_identity import application_host_id
 from host_store import host_store_paths
-from profile_discovery import DATA, UnsupportedHost, UnsupportedProvider, discover_profiles, local_host, read_json, validate_host
+from profile_discovery import DATA, UnsupportedHost, UnsupportedProvider, discover_profiles, local_host, read_json, runtime_revision, validate_host
 from reports import REPORT_NAME, InvalidPolicy, compare, load
 from unix_assessment import audit as assess
 from unix_setup import setup as prepare, tool_directory
+from unix_remediation import plan as make_plan, apply as apply_plan, rollback as restore_plan
+from transactions import Conflict, RecoveryRequired, TransactionFailed, UnknownTransaction
 
 
 OUTCOMES = {"success": 0, "unsatisfied": 1, "invalid": 2, "unsupported": 2,
@@ -92,17 +94,6 @@ def execute_setup(options):
         return result("setup", "engine_error", "The verified dependency setup could not be completed.")
 
 
-def runtime_revision():
-    digest = hashlib.sha256()
-    for directory_path in (DATA.parent, DATA):
-        with TrustedDirectory(directory_path) as directory:
-            for name in sorted(os.listdir(directory.fd)):
-                if directory_path == DATA or name.endswith((".py", ".sh")):
-                    raw = directory.read(name, max_bytes=8 * 1024 * 1024)
-                    digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(raw).digest())
-    return "sha256-" + digest.hexdigest()
-
-
 def execute_audit(options):
     if not options.policy or options.target_user:
         return result("audit", "unsupported", "The selected built-in policy or target-principal scope requires its qualified native adapter.")
@@ -136,6 +127,44 @@ def execute_audit(options):
         return result("audit", "engine_error", "The local assessment or evidence verification could not be completed.")
 
 
+def execute_remediation(options):
+    operation = options.operation
+    if operation == "plan" and (Path(options.report).name != REPORT_NAME or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}", Path(options.output).name)):
+        return result(operation, "invalid", "A completed report and safe new plan filename are required.")
+    if operation == "apply" and not re.fullmatch(r"[a-f0-9]{64}", options.approve):
+        return result(operation, "invalid", "An exact SHA-256 plan approval digest is required.")
+    if operation == "rollback" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}", options.transaction):
+        return result(operation, "invalid", "A valid local transaction identity is required.")
+    try:
+        if operation == "plan":
+            data = make_plan(options.report, options.output)
+            return result(operation, "success", "The exact local plan was registered for review.", data, artifact=Path(options.output).name)
+        transaction = apply_plan(options.plan, options.approve) if operation == "apply" else restore_plan(options.transaction)
+        return result(operation, "success", "The local transaction outcome was independently verified.",
+                      {"transaction_id": transaction["transaction_id"], "state": transaction["state"]})
+    except OperationBusy:
+        return result(operation, "busy", "Another security operation holds the host lock.")
+    except RecoveryRequired as error:
+        transaction_id = options.transaction if operation == "rollback" else error.transaction_id
+        data = {"transaction_id": transaction_id} if transaction_id else None
+        return result(operation, "recovery_required", "The retained transaction requires administrative recovery.", data)
+    except Conflict:
+        return result(operation, "conflict", "The approved local host, plan, policy or native resource state changed.")
+    except KeyboardInterrupt as error:
+        transaction_id = options.transaction if operation == "rollback" else getattr(error, "transaction_id", None)
+        data = {"transaction_id": transaction_id} if transaction_id else None
+        return result(operation, "interrupted", "The local security operation was interrupted.", data)
+    except TransactionFailed as error:
+        data = {"transaction_id": error.transaction_id, "state": "rolled_back"} if error.transaction_id else None
+        return result(operation, "engine_error", "The local transaction failed and its recorded changes were restored.", data)
+    except UnknownTransaction:
+        return result(operation, "invalid", "The requested local transaction does not exist.")
+    except (PermissionError, InvalidPolicy):
+        return result(operation, "invalid", "The operation requires verified elevated scope and an applicable current policy.")
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return result(operation, "engine_error", "The local security operation could not be completed.")
+
+
 class OperationParser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError(message)
@@ -164,6 +193,16 @@ def main(argv=None):
     audit_parser.add_argument("--exceptions")
     audit_parser.add_argument("--host-id")
     audit_parser.add_argument("--target-user")
+    plan_parser = operations.add_parser("plan", help="Prepare a locally bound typed remediation plan")
+    plan_parser.add_argument("--report", required=True)
+    plan_parser.add_argument("--output", required=True)
+    apply_parser = operations.add_parser("apply", help="Apply the exact approved local plan")
+    apply_parser.add_argument("--plan", required=True)
+    apply_parser.add_argument("--approve", required=True)
+    rollback_parser = operations.add_parser("rollback", help="Restore transaction-owned native settings")
+    rollback_parser.add_argument("--transaction", required=True)
+    for operation in (plan_parser, apply_parser, rollback_parser):
+        operation.add_argument("--json", action="store_true")
     try:
         options = parser.parse_args(arguments)
         if options.operation == "profiles":
@@ -172,11 +211,13 @@ def main(argv=None):
             operation_result = execute_setup(options)
         elif options.operation == "audit":
             operation_result = execute_audit(options)
-        else:
+        elif options.operation == "diff":
             operation_result = diff(options.before, options.after)
+        else:
+            operation_result = execute_remediation(options)
     except ValueError:
         operation = next((argument for argument in arguments if argument != "--json"), None)
-        if operation not in ("profiles", "setup", "audit", "diff"):
+        if operation not in ("profiles", "setup", "audit", "plan", "apply", "rollback", "diff"):
             parser.print_usage(sys.stderr)
             return 2
         operation_result = result(operation, "invalid", "Invalid arguments for the requested security operation.")

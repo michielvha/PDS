@@ -168,6 +168,29 @@ def compare(before, after, tools):
     return filter_result(tools, {"before": first, "after": second})
 
 
+def assessment_policy_inputs(policy_path, exceptions_path):
+    """Read exact trusted consumer input bytes before resolving an actionable report."""
+    records, documents = {}, {}
+    for key, path in (("policy", policy_path), ("exceptions", exceptions_path)):
+        location = Path(path).absolute()
+        with TrustedDirectory(location.parent, owner_uid=0) as directory:
+            raw = directory.read(location.name, max_bytes=MAX_REPORT_BYTES)
+        records[key] = {"path": str(location), "sha256": checked_digest(raw)}
+        documents[key] = decoded(raw)
+    return {"schema_version": 1, **records}, documents
+
+
+def read_sealed_native_json(report_path, report, filename, *, max_bytes=MAX_REPORT_BYTES):
+    matches = [item for item in report["artifacts"] if item["path"] == "native/" + filename]
+    if len(matches) != 1:
+        raise ValueError("The completed report has no verified required native artifact")
+    with TrustedDirectory(Path(report_path).absolute().parent / "native", private=True, owner_uid=0) as native:
+        raw = native.read(filename, max_bytes=max_bytes)
+    if not hmac.compare_digest(matches[0]["sha256"], checked_digest(raw)):
+        raise ValueError("A required sealed native artifact changed")
+    return decoded(raw)
+
+
 def load_bound_report(report_path, tools, binding):
     """Verify a completed elevated report against the private local host binding."""
     if not isinstance(binding, str) or not re.fullmatch(r"[a-f0-9]{64}", binding):
@@ -175,14 +198,7 @@ def load_bound_report(report_path, tools, binding):
     report = load(report_path, tools)
     if report["scope"]["privilege"] != "elevated":
         raise ValueError("An actionable report must record elevated scope")
-    matches = [item for item in report["artifacts"] if item["path"] == "native/host-binding.json"]
-    if len(matches) != 1:
-        raise ValueError("The completed report has no verified local host binding")
-    with TrustedDirectory(Path(report_path).absolute().parent / "native", private=True, owner_uid=0) as native:
-        raw = native.read("host-binding.json", max_bytes=1024)
-    if not hmac.compare_digest(matches[0]["sha256"], checked_digest(raw)):
-        raise ValueError("The sealed administrative host binding changed")
-    recorded = decoded(raw)
+    recorded = read_sealed_native_json(report_path, report, "host-binding.json", max_bytes=1024)
     if (not isinstance(recorded, dict) or set(recorded) != {"schema_version", "binding"} or recorded["schema_version"] != 1
             or not isinstance(recorded["binding"], str) or not re.fullmatch(r"[a-f0-9]{64}", recorded["binding"])
             or not hmac.compare_digest(recorded["binding"], binding)):

@@ -96,6 +96,82 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual(before, collect()["native"])
         self.assertRegex(report["pds_revision"], r"^sha256-[a-f0-9]{64}$")
         self.assertIn("native/host-binding.json", {item["path"] for item in report["artifacts"]})
+        self.verify_approved_action(host, control, catalogue, tools, binding)
+
+    def verify_approved_action(self, host, control, catalogue, tools, binding):
+        from reports import checked_digest, load_bound_report
+        from unix_actions import adapter_for
+
+        adapter = adapter_for({"id": control["id"]})
+        initial = adapter.read({})
+        # The approved native control is exercised only on the hosted disposable VM.
+        fixture_value = 1 if host["family"] == "linux" else False
+        self.assertNotEqual(control["expected"], fixture_value)
+        policy_path = self.root / "remediation-policy.json"
+        policy = {"schema_version": 1, "id": "remediation-fixture", "revision": "1", "target": {key: value for key, value in host.items() if key != "id"},
+                  "providers": [{"id": "pds", "profile": host["role"], "version": "1", "digest": checked_digest(catalogue)}],
+                  "rules": [{"provider": "pds", "id": control["id"], "required": True, "selected": True, "expected": control["expected"]}]}
+        policy_path.write_text(json.dumps(policy))
+        plan_path = self.root / "approved-plan.json"
+        transaction = None
+
+        def set_value(value):
+            if host["family"] == "linux":
+                adapter.backend.write_runtime(control["id"], value)
+            else:
+                adapter.backend.set_enabled(value)
+
+        def audit():
+            return self.command("audit", "--policy", policy_path, "--output", self.output, "--host-id", host["id"], "--json")
+
+        try:
+            if initial["value"] != fixture_value:
+                set_value(fixture_value)
+            fixture = adapter.read({})
+            before = audit()
+            self.assertEqual(("unsatisfied", 1), (before["status"], before["exit_code"]), before)
+            before_path = self.output / before["artifact"]
+            report = load_bound_report(before_path, tools, binding)
+            check = next(item for item in report["checks"] if item["id"] == control["id"])
+            self.assertEqual("automated", check["remediation"])
+            reviewed = self.command("plan", "--report", before_path, "--output", plan_path, "--json")
+            self.assertEqual(("success", 0), (reviewed["status"], reviewed["exit_code"]), reviewed)
+            self.assertEqual(1, reviewed["data"]["actions"])
+            digest = reviewed["data"]["digest"]
+            self.assertEqual(digest, checked_digest(plan_path.read_bytes()))
+            self.assertEqual(fixture, adapter.read({}))
+            rejected = self.command("apply", "--plan", plan_path, "--approve", "0" * 64, "--json")
+            self.assertEqual(("conflict", 4), (rejected["status"], rejected["exit_code"]))
+            self.assertEqual(fixture, adapter.read({}))
+            applied = self.command("apply", "--plan", plan_path, "--approve", digest, "--json")
+            self.assertEqual(("success", 0), (applied["status"], applied["exit_code"]), applied)
+            transaction = applied["data"]["transaction_id"]
+            self.assertEqual("verified", applied["data"]["state"])
+            self.assertEqual(control["expected"], adapter.read({})["value"])
+            after_apply = adapter.read({})
+            retry = self.command("apply", "--plan", plan_path, "--approve", digest, "--json")
+            self.assertEqual(transaction, retry["data"]["transaction_id"])
+            self.assertEqual(after_apply, adapter.read({}))
+            after = audit()
+            self.assertEqual(("success", 0), (after["status"], after["exit_code"]), after)
+            comparison = self.command("diff", "--before", before_path, "--after", self.output / after["artifact"], "--json")
+            self.assertEqual("success", comparison["status"])
+            change = next(item for item in comparison["data"]["changes"] if item["id"] == control["id"])
+            self.assertEqual("resolved_finding", change["change"])
+            restored = self.command("rollback", "--transaction", transaction, "--json")
+            self.assertEqual(("success", "rolled_back"), (restored["status"], restored["data"]["state"]))
+            repeat = self.command("rollback", "--transaction", transaction, "--json")
+            self.assertEqual("rolled_back", repeat["data"]["state"])
+            self.assertEqual(fixture, adapter.read({}))
+        finally:
+            if transaction is not None:
+                restored = self.command("rollback", "--transaction", transaction, "--json")
+                self.assertEqual("success", restored["status"], restored)
+                self.assertEqual("rolled_back", restored["data"]["state"])
+            current = adapter.read({})
+            if current["metadata"] == initial["metadata"] and current["value"] != initial["value"]:
+                set_value(initial["value"])
+            self.assertEqual(initial, adapter.read({}))
 
 
 if __name__ == "__main__":
