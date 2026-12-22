@@ -9,6 +9,8 @@ install-module PDS
 import-module PDS
 ```
 
+The PowerShell module also exposes the local security compliance workflow, including machine and selected-user evidence, reviewed plans and transaction recovery. See the [security compliance guide](../docs/security-compliance.md).
+
 ## Checks and releases
 
 Every push of a branch that changes `pwsh/`, the analyzer settings, the workflows or `scripts/` runs the PowerShell checks on Windows with [pwsh-ci-action](https://github.com/vhco-pro/pwsh-ci-action): formatting and PSScriptAnalyzer against `PSScriptAnalyzerSettings.psd1` at the repository root, a module import in a fresh process, and the Pester tests in `pwsh/tests/`, one file per exported function. A failure blocks the version.

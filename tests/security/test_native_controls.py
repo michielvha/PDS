@@ -71,10 +71,11 @@ class NativeControlTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_READBACK") == "1" and platform.system() == "Linux" and os.geteuid() == 0,
                          "disposable elevated native Linux only")
     def test_real_sshd_evaluates_selected_match_context_without_starting_daemon(self):
-        with tempfile.TemporaryDirectory(prefix="pds-sshd-config-") as name:
+        enforce = Path("/sys/fs/selinux/enforce")
+        enforced_guest = os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1" and enforce.is_file() and enforce.read_text().strip() == "1"
+        with tempfile.TemporaryDirectory(prefix="pds-sshd-config-", dir="/etc/ssh" if enforced_guest else None) as name:
             directory = Path(name)
-            enforce = Path("/sys/fs/selinux/enforce")
-            if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1" and enforce.is_file() and enforce.read_text().strip() == "1":
+            if enforced_guest:
                 # The guest's own cloud-init created a policy-labelled host key.
                 # Let native sshd read it without creating or relabelling a key in /tmp.
                 key = Path("/etc/ssh/ssh_host_ed25519_key")
@@ -88,6 +89,10 @@ class NativeControlTests(unittest.TestCase):
             config.write_text(settings)
             primary = self.adapter.SshConnectionScope("root", "127.0.0.1", "localhost", "127.0.0.1", 22)
             alternate = self.adapter.SshConnectionScope("root", "127.0.0.2", "localhost", "127.0.0.1", 22)
+            if enforced_guest:
+                subprocess.run(["/usr/sbin/restorecon", "-R", str(directory)], check=True)
+                independent = subprocess.run(["/usr/sbin/sshd", "-T", "-f", str(config), "-C", primary.argument()], capture_output=True, text=True, timeout=30, check=False)
+                self.assertEqual(0, independent.returncode, independent.stderr[-400:])
             normal = self.adapter.ssh_evidence(self.catalogue, primary, config_path=config)
             changed = self.adapter.ssh_evidence(self.catalogue, alternate, config_path=config)
             self.assertEqual(["pass"] * 4, [rule["assessment"] for rule in normal["checks"]])

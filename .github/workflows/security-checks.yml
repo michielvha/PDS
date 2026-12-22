@@ -13,6 +13,7 @@ on:
       - 'pwsh/tests/SecurityCompliance.Tests.ps1'
       - 'darwin/**'
       - 'tests/security/**'
+      - 'examples/security-compliance/**'
       - '.github/workflows/security-checks.yml'
   workflow_dispatch:
 
@@ -258,6 +259,8 @@ jobs:
           fi
           sudo install -m 0644 bash/common/security/data/* "$native_dir/bash/common/security/data/"
           sudo install -m 0644 tests/security/test_lynis_isolation.py tests/security/test_unix_assessment.py tests/security/test_macos_time_actions.py tests/security/test_host_store.py tests/security/test_unix_operations.py "$native_dir/tests/security/"
+          sudo mkdir -p "$native_dir/examples/security-compliance"
+          sudo install -m 0755 examples/security-compliance/assess-image.sh "$native_dir/examples/security-compliance/"
           sudo env PDS_SECURITY_NATIVE_STORE_USER="$(id -un)" /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_host_store.py -v
           sudo install -m 0600 "$source_dir"/lynis-*.tar.gz "$native_dir/offline/"
           sudo /usr/bin/python3 -E -s -B "$native_dir/bash/common/security/lynis_bundle.py" stage "$native_dir/tools" --offline "$native_dir/offline"
@@ -400,6 +403,7 @@ jobs:
         run: |
           docker run --rm --platform "linux/$EXPECTED_ARCHITECTURE" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/bash/common/security,target=/source,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/tests/security,target=/tests,readonly" \
             --env EXPECTED_DISTRIBUTION --env EXPECTED_RELEASE --env EXPECTED_ARCHITECTURE "$RPM_IMAGE" bash -euc '
               . /etc/os-release
               test "$ID" = "$EXPECTED_DISTRIBUTION" && test "${VERSION_ID%%.*}" = "$EXPECTED_RELEASE"
@@ -413,19 +417,23 @@ jobs:
               else
                 dnf install -y --setopt=install_weak_deps=False python3 gnupg2 ca-certificates cpio
               fi
-              cp -R /source /root/security
-              chmod -R go-w /root/security
+              mkdir -p /root/pds/bash/common /root/pds/tests
+              cp -R /source /root/pds/bash/common/security
+              cp -R /tests /root/pds/tests/security
+              chmod -R go-w /root/pds
               online="$(mktemp -d)"
               offline="$(mktemp -d)"
-              /usr/bin/python3 -E -s -B /root/security/rpm_packages.py "$online"
-              /usr/bin/python3 -E -s -B /root/security/rpm_packages.py "$offline" --offline "$online"
-              source /root/security/profiles.sh
+              /usr/bin/python3 -E -s -B /root/pds/bash/common/security/rpm_packages.py "$online"
+              /usr/bin/python3 -E -s -B /root/pds/bash/common/security/rpm_packages.py "$offline" --offline "$online"
+              source /root/pds/bash/common/security/profiles.sh
               pds_security profiles --json
               profile="linux-$EXPECTED_DISTRIBUTION-$EXPECTED_RELEASE-$EXPECTED_ARCHITECTURE-server"
               pds_security setup --profile "$profile" --json
               pds_security setup --profile "$profile" --offline "$offline" --json
               runtime="$(mktemp -d)"
-              /usr/bin/python3 -E -s -B /root/security/scap_runtime.py "$runtime"
+              /usr/bin/python3 -E -s -B /root/pds/bash/common/security/scap_runtime.py "$runtime"
+              env PDS_SECURITY_NATIVE_BUILTIN=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE="$offline" PDS_SECURITY_TOOL_DIRECTORY=/var/lib/pds-security/tools \
+                /usr/bin/python3 -E -s -B -m unittest discover -s /root/pds/tests/security -p test_unix_operations.py -v
             '
 
   linux-vm-capability:
@@ -542,7 +550,7 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$fixture/pinned-tools"
           /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$fixture/pinned-tools"
           install -m 0644 "$fixture/pinned-tools/jq-linux-amd64" "$fixture/pinned-tools"/lynis-*.tar.gz "$fixture/payload/offline/"
-          git -c tar.umask=0022 archive HEAD bash/common/security tests/security > "$fixture/payload/source.tar"
+          git -c tar.umask=0022 archive HEAD bash/common/security tests/security examples/security-compliance/assess-image.sh > "$fixture/payload/source.tar"
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
           printf '%s\n' "$EXPECTED_DISTRIBUTION" > "$fixture/payload/distribution"
           genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
@@ -580,6 +588,12 @@ jobs:
             - [systemctl, enable, pds-security-ci.service]
             - [systemctl, start, --no-block, pds-security-ci.service]
           CLOUD
+          if [[ "$EXPECTED_DISTRIBUTION" == arch ]]; then
+            cat >> "$fixture/user-data" <<'ARCH_BOOT'
+          bootcmd:
+            - [systemctl, start, --no-block, cloud-final.service]
+          ARCH_BOOT
+          fi
           printf 'instance-id: pds-linux-security-ci\nlocal-hostname: pds-linux-ci\n' > "$fixture/meta-data"
           printf 'version: 2\nethernets: {}\n' > "$fixture/network-config"
           cloud-localds --network-config="$fixture/network-config" "$fixture/seed.img" "$fixture/user-data" "$fixture/meta-data"
@@ -626,6 +640,9 @@ jobs:
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: prepared for independently restarted guest'
           boot_guest "$fixture/restarted-boot.log"
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration'
+          if [[ '${{ matrix.distribution }}' == fedora ]]; then
+            validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: restored the disposable Fedora root trust anchor to exact mode 0775'
+          fi
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: complete'
 
   windows-native:

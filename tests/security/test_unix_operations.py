@@ -104,6 +104,17 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual(before, collect()["native"])
         self.assertRegex(report["pds_revision"], r"^sha256-[a-f0-9]{64}$")
         self.assertIn("native/host-binding.json", {item["path"] for item in report["artifacts"]})
+        example = SECURITY.parents[2] / "examples/security-compliance/assess-image.sh"
+        self.assertTrue(example.is_file(), "The native public fixture must include the exact image gate example")
+        image = subprocess.run(["/bin/bash", str(example), "--policy", str(self.policy), str(self.output), host["id"], str(offline)],
+                               capture_output=True, text=True, timeout=600, check=False)
+        self.assertTrue(image.stdout, image.stderr)
+        image_result = json.loads(image.stdout)
+        self.assertEqual(image.returncode, image_result["exit_code"], image.stderr)
+        image_report = load_bound_report(self.output / image_result["artifact"], tools, binding)
+        self.assertEqual(host, image_report["host"])
+        self.assertEqual(image_result["data"]["policy_outcome"], image_report["policy_outcome"])
+        self.assertEqual(before, collect()["native"])
         from unix_actions import available_actions
         if control_id in available_actions(host):
             self.verify_approved_action(host, control, catalogue, tools, binding)
@@ -114,7 +125,7 @@ class UnixOperationTests(unittest.TestCase):
             if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
                 print("PDS_NATIVE_CI: unresolved automatic eligibility preserved as manual", flush=True)
 
-    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_BUILTIN") == "1" and os.geteuid() == 0, "requires a native qualified Ubuntu scanner and disposable runner")
+    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_BUILTIN") == "1" and os.geteuid() == 0, "requires a qualified native scanner and disposable runtime")
     def test_builtin_profile_keeps_exact_native_selection_and_required_outcomes(self):
         from host_identity import current_host_binding
         from host_store import host_store_paths

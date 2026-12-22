@@ -281,6 +281,10 @@ sources the packaged library, so an APT upgrade of PDS also updates the refresh 
 [VirtIO drivers for Windows guests](../bash/debian/readme.md#virtio-drivers-for-windows-guests) for
 the one-command setup and behavior.
 
+## Security compliance
+
+The packaged `pds security` command provides profile discovery, explicit dependency setup, local audit, reviewed plans, verification, rollback and report comparison. See the [security compliance guide](../docs/security-compliance.md) and its image-build examples.
+
 ## Update and SSH policy helpers
 
 `update_system_cron_entry` selects the nightly midnight APT update/upgrade policy. Install cron

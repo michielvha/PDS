@@ -48,6 +48,8 @@ ofcourse it's only possible if the second statement after the && will always ret
 
 - **Create a custom bash package manager** using Golang to enhance the way we currently have to source all the files from different urls.
 
+For explicit local security policy assessment, reviewed remediation and drift, use the [security compliance guide](../docs/security-compliance.md).
+
 ## Getting Started
 
 To get started with the PDS Bash module, you can explore the directories to find the functions you need. Each function is defined in a `.sh` file and follows a consistent format for easy understanding and integration.

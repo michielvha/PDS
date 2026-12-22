@@ -2,6 +2,8 @@
 
 This guide provides instructions and utilities specific to Darwin (macOS) environments.
 
+For macOS policy discovery, native mSCP assessment and reviewed local security changes, see the [security compliance guide](../docs/security-compliance.md).
+
 ## 📦 Software Packages
 
 We use [Homebrew](https://brew.sh) as the primary package manager. The [`install.sh`](install.sh) script installs the following applications:

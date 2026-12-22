@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -85,6 +86,10 @@ def main():
     path.mkdir(mode=0o700, exist_ok=True)
     with TrustedDirectory(path, owner_uid=0, private=True) as directory:
         result = exercise(directory)
+        try:
+            root_mode = directory.read("root-mode", max_bytes=16)
+        except FileNotFoundError:
+            root_mode = None
     if result == "reboot":
         # The guest is provisioned once. Stop the disposable guest so the
         # hosted runner can independently boot the same disk again without
@@ -92,6 +97,14 @@ def main():
         Path("/etc/cloud/cloud-init.disabled").touch(mode=0o600, exist_ok=True)
         print("PDS_NATIVE_CI: prepared for independently restarted guest", flush=True)
     else:
+        if root_mode is not None:
+            root = Path("/").stat()
+            if root_mode != b"775\n" or (root.st_uid, root.st_gid, stat.S_IMODE(root.st_mode)) != (0, 0, 0o755):
+                raise RuntimeError("The disposable Fedora root trust anchor does not match the recorded fixture")
+            os.chmod("/", 0o775)
+            if stat.S_IMODE(Path("/").stat().st_mode) != 0o775:
+                raise RuntimeError("The original disposable root path mode could not be restored")
+            print("PDS_NATIVE_CI: restored the disposable Fedora root trust anchor to exact mode 0775", flush=True)
         print("PDS_NATIVE_CI: complete", flush=True)
     subprocess.run(["/usr/bin/systemctl", "--no-block", "poweroff"], check=True)
 

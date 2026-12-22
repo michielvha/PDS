@@ -90,7 +90,7 @@ Invoke-PdsSecurityPlan -Plan $planFile -ApprovedDigest $approvedDigest -WhatIf
 $transaction = Invoke-PdsSecurityPlan -Plan $planFile -ApprovedDigest $approvedDigest
 ```
 
-The apply command verifies the approval, current host binding, policy inputs and relevant prior state. Keep the returned transaction ID. An unchanged retry can return the same transaction. An unexpected state change requires investigation and a fresh audit rather than silently accepting a different plan.
+The apply command verifies the approval, current host binding, policy inputs and relevant prior state. Keep the returned transaction ID. An unchanged retry can return the same transaction. An unexpected state change requires investigation and a fresh audit before another plan can be reviewed.
 
 Repeat the assessment with the same selected policy, scope and host ID. Compare the saved reports to distinguish new, resolved, unchanged and unknown findings.
 
@@ -117,6 +117,8 @@ Reassess after restoration and preserve the transaction outcome and evidence alo
 ## CI and image builds
 
 Prepare dependencies during the explicit setup step, keep the selected policy revision fixed, and audit inside the intended target environment. A distribution container can prove userland tool identity and parsing; kernel, reboot, workload, managed policy and recovery testing require representative disposable native environments.
+
+The checkout includes [Unix image assessment](../examples/security-compliance/assess-image.sh) and [PowerShell image assessment](../examples/security-compliance/assess-image.ps1) examples. Each accepts the operator's selected policy or profile, private report directory, stable host ID and optional offline directory. The examples additionally require observed coverage of each selected required rule. They preserve the assessment result and its native exit outcome for failed policies.
 
 The CLI emits a versioned JSON result with `status`, `exit_code`, `artifact` and operation-specific data. PowerShell module commands return objects without exiting the caller; the headless PowerShell script returns the same exit semantics as the Unix command.
 

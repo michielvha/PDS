@@ -26,6 +26,15 @@ printf 'PDS_NATIVE_CI: OS=%s release=%s kernel=%s architecture=%s\n' "$ID" "$act
 touch /run/pds-security-ci/disposable
 # Preserve native path metadata evidence before qualifying protected storage.
 stat -c 'PDS_NATIVE_CI: path=%n mode=%a owner=%u:%g' / /var /var/lib /var/lib/pds-security-ci
+# The verified Fedora cloud image starts with root:root mode 0775 at /.
+# Temporarily tighten this owned guest's root anchor for the strict production
+# path checks, then restore the exact initial mode after the second boot.
+if [[ "$ID" == fedora && "$(stat -c '%a:%u:%g' /)" == 775:0:0 ]]; then
+    printf '775\n' > /var/lib/pds-security-ci/root-mode
+    chmod 0755 /
+    [[ "$(stat -c '%a:%u:%g' /)" == 755:0:0 ]]
+    printf 'PDS_NATIVE_CI: normalized the disposable Fedora root trust anchor from 0775 to 0755\n'
+fi
 export PDS_SECURITY_DISPOSABLE_GUEST=1
 if [[ ! -d /var/lib/pds-security-ci/source ]]; then
     install -d -m 700 /var/lib/pds-security-ci/source
