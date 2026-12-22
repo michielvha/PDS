@@ -365,6 +365,110 @@ jobs:
           print(json.dumps(result))
           PY
 
+  debian-native-guest:
+    name: Native Debian guest and reboot (${{ matrix.release }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release: '12'
+            codename: bookworm
+            sha512: f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033fff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9
+          - release: '13'
+            codename: trixie
+            sha512: 9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provision isolated guest fixture and check exact image identity
+        shell: bash
+        env:
+          EXPECTED_RELEASE: ${{ matrix.release }}
+          IMAGE_CODENAME: ${{ matrix.codename }}
+          IMAGE_SHA512: ${{ matrix.sha512 }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends acl cloud-image-utils genisoimage qemu-system-x86 qemu-utils
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          qemu-system-x86_64 --version | head -n 1
+          fixture="$(mktemp -d "$RUNNER_TEMP/pds-debian-guest.XXXXXX")"
+          echo "PDS_NATIVE_GUEST_FIXTURE=$fixture" >> "$GITHUB_ENV"
+          version=20261217-2695
+          image="debian-$EXPECTED_RELEASE-generic-amd64-$version.qcow2"
+          base="https://cloud.debian.org/images/cloud/$IMAGE_CODENAME/$version"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 "$base/$image" -o "$fixture/base.qcow2"
+          printf '%s  %s\n' "$IMAGE_SHA512" "$fixture/base.qcow2" | sha512sum --check --strict
+          qemu-img create -f qcow2 -F qcow2 -b "$fixture/base.qcow2" "$fixture/guest.qcow2" 8G
+          mkdir "$fixture/payload"
+          git archive HEAD bash/common/security tests/security > "$fixture/payload/source.tar"
+          printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
+          genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
+          cat > "$fixture/user-data" <<'CLOUD'
+          #cloud-config
+          users: []
+          ssh_pwauth: false
+          disable_root: true
+          write_files:
+            - path: /etc/systemd/system/pds-security-ci.service
+              permissions: '0644'
+              content: |
+                [Unit]
+                Description=PDS isolated native CI fixture
+                After=cloud-final.service
+                OnFailure=pds-security-ci-failed.service
+                [Service]
+                Type=oneshot
+                StandardOutput=journal+console
+                StandardError=journal+console
+                TimeoutStartSec=10min
+                ExecStart=/bin/bash -euc 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; tar -xOf /mnt/source.tar tests/security/run_debian_guest.sh > /run/pds-security-ci-guest.sh; umount /mnt; /bin/bash /run/pds-security-ci-guest.sh'
+                [Install]
+                WantedBy=multi-user.target
+            - path: /etc/systemd/system/pds-security-ci-failed.service
+              permissions: '0644'
+              content: |
+                [Unit]
+                Description=Stop the failed disposable PDS CI guest
+                [Service]
+                Type=oneshot
+                ExecStart=/bin/systemctl --no-block poweroff
+          runcmd:
+            - [systemctl, daemon-reload]
+            - [systemctl, enable, pds-security-ci.service]
+            - [systemctl, start, --no-block, pds-security-ci.service]
+          CLOUD
+          printf 'instance-id: pds-debian-security-ci\nlocal-hostname: pds-debian-ci\n' > "$fixture/meta-data"
+          printf 'version: 2\nethernets: {}\n' > "$fixture/network-config"
+          cloud-localds --network-config="$fixture/network-config" "$fixture/seed.img" "$fixture/user-data" "$fixture/meta-data"
+      - name: Boot the exact isolated guest and independently verify persistence across reboot
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$PDS_NATIVE_GUEST_FIXTURE"
+          if ! timeout --signal=TERM --kill-after=20s 16m qemu-system-x86_64 \
+            -accel kvm -cpu host -m 2048 -smp 2 \
+            -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \
+            -drive "file=$fixture/seed.img,if=virtio,format=raw,readonly=on" \
+            -drive "file=$fixture/payload.iso,media=cdrom,format=raw,readonly=on" \
+            -nic none -display none -serial "file:$fixture/serial.log" -monitor none; then
+            tail -n 100 "$fixture/serial.log" || true
+            exit 1
+          fi
+          tr -d '\r' < "$fixture/serial.log" > "$fixture/evidence.log"
+          grep -F 'PDS_NATIVE_CI:' "$fixture/evidence.log"
+          if ! grep -F 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete' "$fixture/evidence.log" ||
+            ! grep -F 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration' "$fixture/evidence.log" ||
+            ! grep -F 'PDS_NATIVE_CI: complete' "$fixture/evidence.log"; then
+            tail -n 100 "$fixture/evidence.log"
+            exit 1
+          fi
+
   windows-native:
     name: Windows security fixtures (${{ matrix.runner }})
     env:

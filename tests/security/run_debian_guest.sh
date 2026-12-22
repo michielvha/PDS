@@ -1,0 +1,32 @@
+#!/bin/bash
+# Invoked by systemd exclusively inside the network-isolated hosted CI guest.
+set -euo pipefail
+
+case "$(systemd-detect-virt --vm)" in
+    kvm|qemu) ;;
+    *) exit 1 ;;
+esac
+
+install -d -m 700 /run/pds-security-ci /var/lib/pds-security-ci /mnt/pds-security-ci
+mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt/pds-security-ci
+trap 'umount /mnt/pds-security-ci' EXIT
+# The test medium is built from the pinned checkout and attached read-only by CI.
+expected_release="$(cat /mnt/pds-security-ci/release)"
+# shellcheck disable=SC1091
+source /etc/os-release
+[[ "$ID" == debian && "$VERSION_ID" == "$expected_release" && "$(uname -m)" == x86_64 ]]
+printf 'PDS_NATIVE_CI: OS=%s release=%s kernel=%s architecture=%s\n' "$ID" "$VERSION_ID" "$(uname -r)" "$(uname -m)"
+touch /run/pds-security-ci/disposable
+export PDS_SECURITY_DISPOSABLE_GUEST=1
+if [[ ! -d /var/lib/pds-security-ci/source ]]; then
+    install -d -m 700 /var/lib/pds-security-ci/source
+    tar -xf /mnt/pds-security-ci/source.tar -C /var/lib/pds-security-ci/source
+fi
+cd /var/lib/pds-security-ci/source
+if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
+    install -d -m 755 /run/sshd
+    PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_native_controls.py -v
+    PDS_SECURITY_NATIVE_SYSCTL=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
+    printf 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete\n'
+fi
+/usr/bin/python3 -E -s -B tests/security/native_reboot_fixture.py
