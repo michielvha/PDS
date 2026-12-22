@@ -201,6 +201,17 @@ function Write-PdsSecurityArtifact {
     }
 }
 
+function Test-PdsSecuritySharingFailure {
+    param ([Parameter(Mandatory)][Exception]$Exception)
+    $current = $Exception
+    while ($current) {
+        if (($current -is [ComponentModel.Win32Exception] -and $current.NativeErrorCode -in @(32, 33)) -or
+            ($current -is [IO.IOException] -and ($current.HResult -band 0xffff) -in @(32, 33))) { return $true }
+        $current = $current.InnerException
+    }
+    $false
+}
+
 function Open-PdsSecurityOperationLock {
     [CmdletBinding()]
     param ([Parameter(Mandatory)][string]$Path)

@@ -262,9 +262,10 @@ function Resolve-PdsSecurityPolicyInternal {
         Assert-PdsSecurityDirectoryCurrent -Directory $directory
         $nativeArguments = @('-ae', '-L', $directory.Path, '-f', (Join-Path $directory.Path 'resolve-policy.jq'))
         $result = Invoke-PdsSecurityPinnedJq -Path $JqExecutable -Arguments $nativeArguments -InputJson $payload
-        if ($result.ExitCode -ne 0) {
-            throw 'The security policy or exceptions are invalid or incompatible.'
+        if ($result.ExitCode -in @(4, 5)) {
+            throw [ArgumentException]::new('The security policy or exceptions are invalid or incompatible.')
         }
+        if ($result.ExitCode -ne 0) { throw 'The verified policy resolver could not complete.' }
         ($result.Output -join "`n") | ConvertFrom-Json -ErrorAction Stop
     }
     finally {

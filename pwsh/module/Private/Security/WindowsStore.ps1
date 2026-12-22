@@ -48,9 +48,7 @@ function Get-PdsSecurityWindowsBindingSecret {
     Write-Output -NoEnumerate -InputObject $secret
 }
 
-function Get-PdsSecurityWindowsHostBinding {
-    param ([Parameter(Mandatory)][psobject]$Directory)
-    $secret = Get-PdsSecurityWindowsBindingSecret -Directory $Directory
+function Get-PdsSecurityWindowsApplicationIdentity {
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
     try {
         $crypto = $base.OpenSubKey('SOFTWARE\Microsoft\Cryptography', $false)
@@ -65,8 +63,14 @@ function Get-PdsSecurityWindowsHostBinding {
     }
     finally { $base.Dispose() }
     $hmac = [Security.Cryptography.HMACSHA256]::new($native.ToByteArray())
-    try { $pseudonym = $hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('PDS security compliance machine identity v1 Windows')) }
+    try { Write-Output -NoEnumerate -InputObject ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes('PDS security compliance machine identity v1 Windows'))) }
     finally { $hmac.Dispose() }
+}
+
+function Get-PdsSecurityWindowsHostBinding {
+    param ([Parameter(Mandatory)][psobject]$Directory)
+    $secret = Get-PdsSecurityWindowsBindingSecret -Directory $Directory
+    $pseudonym = Get-PdsSecurityWindowsApplicationIdentity
     $binding = [Security.Cryptography.HMACSHA256]::new($secret)
     try { ([BitConverter]::ToString($binding.ComputeHash($pseudonym))).Replace('-', '').ToLowerInvariant() }
     finally { $binding.Dispose() }

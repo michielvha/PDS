@@ -3,7 +3,8 @@ function ConvertTo-PdsSecurityOperationResult {
         [Parameter(Mandatory)][string]$Operation,
         [Parameter(Mandatory)][string]$Status,
         [Parameter(Mandatory)][string]$Message,
-        [psobject]$Data
+        [psobject]$Data,
+        [string]$Artifact
     )
     $codes = @{ success = 0; unsatisfied = 1; invalid = 2; unsupported = 2; engine_error = 3; integrity_error = 3;
         busy = 4; interrupted = 4; recovery_required = 4; conflict = 4
@@ -18,5 +19,6 @@ function ConvertTo-PdsSecurityOperationResult {
         message        = $Message
     }
     if ($PSBoundParameters.ContainsKey('Data')) { $result.data = $Data }
+    if ($PSBoundParameters.ContainsKey('Artifact')) { $result.artifact = $Artifact }
     [pscustomobject]$result
 }

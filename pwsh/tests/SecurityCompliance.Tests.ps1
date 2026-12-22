@@ -11,6 +11,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsAssessment.ps1')
     . (Join-Path $script:SecurityRoot 'Transactions.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsOperations.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -736,6 +737,12 @@ Describe 'PDS completed Windows assessment evidence' {
                     $profileResult = Get-FixturePdsSecurityProfile
                     $profileResult.status | Should -Be 'unsupported'
                     $profileResult.exit_code | Should -Be 2
+                    $unsupportedSetup = Install-FixturePdsSecurityTools -Profile fixture
+                    $unsupportedSetup.status | Should -Be 'unsupported'
+                    $unsupportedSetup.exit_code | Should -Be 2
+                    $unsupportedUserAudit = Invoke-FixturePdsSecurityAudit -PolicyPath (Join-Path $installed.Path 'unavailable-policy.json') -OutputDirectory $installed.Path -TargetUser fixture
+                    $unsupportedUserAudit.status | Should -Be 'unsupported'
+                    $unsupportedUserAudit.exit_code | Should -Be 2
                     $cli = Join-Path $scriptRoot 'security.ps1'
                     $cliOutput = & (Join-Path $PSHOME 'pwsh.exe') -NoLogo -NoProfile -File $cli diff --before $reportPaths[0] --after $reportPaths[1] --json
                     $LASTEXITCODE | Should -Be 0
@@ -1058,5 +1065,73 @@ Describe 'PDS disposable Windows administrative coordination store' {
             [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $transactions -Name 'fixture-journal.json')) | Should -BeExactly 'retained local recovery evidence'
         }
         finally { Close-PdsSecurityDirectory -Directory $transactions }
+        # The hosted Datacenter edition is retained exactly. The fixture injects
+        # an explicit resolved PDS-only policy to exercise the native coordinator
+        # without treating Datacenter as a declared Standard edition.
+        $source = Get-PdsSecurityDataDirectory
+        $tools = Open-PdsSecurityDirectory -Path $paths.Tools -Private -AdministratorOnly
+        $data = $null
+        try {
+            $data = New-PdsSecurityRunDirectory -Directory $tools -Name 'coordinator-data' -Confirm:$false
+            foreach ($file in Get-ChildItem -LiteralPath $source -File) {
+                Write-PdsSecurityArtifact -Directory $data -Name $file.Name -Content ([IO.File]::ReadAllBytes($file.FullName))
+            }
+            $script:SecurityCoordinatorData = $data.Path
+            Mock Get-PdsSecurityDataDirectory { $script:SecurityCoordinatorData }
+            $hostInfo = Get-PdsSecurityWindowsHostInfo
+            $nativeRelease = if ($hostInfo.OperatingSystem.BuildNumber -eq '20348') { '2022' } else { '2025' }
+            $actualEdition = [string]$hostInfo.CurrentVersion.EditionID
+            $target = [ordered]@{ family = 'windows'; release = $nativeRelease; edition = $actualEdition; architecture = 'x64'; role = 'server' }
+            $hostIdentity = [pscustomobject]@{ id = 'windows-coordinator-fixture'; family = 'windows'; release = $nativeRelease; edition = $actualEdition; architecture = 'x64'; role = 'server' }
+            $catalogueDigest = Get-PdsSecurityByteDigest -Content (Read-PdsSecurityArtifact -Directory $data -Name 'controls.json')
+            $policy = [pscustomobject]@{
+                schema_version = 1; id = 'windows-coordinator-fixture'; revision = '1'; target = [pscustomobject]$target
+                providers = @([pscustomobject]@{ id = 'pds'; profile = 'server'; version = '1'; digest = $catalogueDigest })
+                rules     = @([pscustomobject]@{ provider = 'pds'; id = 'windows.process-creation-audit'; required = $true; selected = $true; expected = $true })
+            }
+            Write-PdsSecurityArtifact -Directory $data -Name 'fixture-policy.json' -Content ([Text.Encoding]::UTF8.GetBytes(($policy | ConvertTo-Json -Depth 20 -Compress)))
+            $script:SecurityCoordinatorResolved = [pscustomobject]@{ policy = $policy; exceptions = @() }
+            Mock Resolve-PdsSecurityPolicyInternal { $script:SecurityCoordinatorResolved }
+            Mock Get-PdsSecurityProfilesInternal { [pscustomobject]@{ role = 'server'; providers = @([pscustomobject]@{ id = 'pds' }) } }
+            Mock Get-PdsSecurityWindowsRuntimeRevision { 'native-coordinator-fixture' }
+            $fixturePolicy = Join-Path $data.Path 'fixture-policy.json'
+            $before = Get-PdsSecurityWindowsControlEvidence
+            $prepared = Initialize-PdsSecurityWindowsPolicyToolset -PolicyPath $fixturePolicy -HostIdentity $hostIdentity -Confirm:$false
+            ($prepared.providers -join ',') | Should -BeExactly 'pds'
+            $outputPath = Join-Path $paths.Root 'coordinator-reports'
+            $null = [Pds.Security.NativePath]::CreateSecuredDirectory($outputPath, 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+            $assessment = Invoke-PdsSecurityWindowsAssessmentInternal -PolicyPath $fixturePolicy -HostIdentity $hostIdentity -OutputDirectory $outputPath
+            $jq = Join-Path $tools.Path (Get-PdsSecurityReleasePin -Id 'jq-windows-x64').filename
+            $reportPath = Join-Path $outputPath $assessment.artifact
+            $report = (Read-PdsSecurityAssessmentReport -Path $reportPath -JqExecutable $jq).Report
+            $report.host.edition | Should -BeExactly $actualEdition
+            $report.scope.privilege | Should -Be 'elevated'
+            $report.artifacts.path | Should -Contain 'native/host-binding.json'
+            $report.artifacts.path | Should -Contain 'native/policy-input-binding.json'
+            $report.checks.Count | Should -Be 3
+            $after = Get-PdsSecurityWindowsControlEvidence
+            ($after.native | ConvertTo-Json -Depth 20 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 20 -Compress)
+        }
+        finally {
+            if ($data) { Close-PdsSecurityDirectory -Directory $data }
+            Close-PdsSecurityDirectory -Directory $tools
+        }
+    }
+}
+
+Describe 'PDS public Windows operation argument contract' {
+    It 'returns structured refusal from the checkout process for unqualified setup and user audit scope' {
+        $engineName = if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }
+        $engine = Join-Path $PSHOME $engineName
+        $cli = Join-Path $PSScriptRoot '../scripts/security.ps1'
+        $setup = & $engine -NoLogo -NoProfile -File $cli setup --profile unqualified --json
+        $LASTEXITCODE | Should -Be 2
+        $setupResult = ($setup -join "`n") | ConvertFrom-Json -ErrorAction Stop
+        $setupResult.schema_version | Should -Be 1
+        $setupResult.status | Should -Be 'unsupported'
+        $audit = & $engine -NoLogo -NoProfile -File $cli audit --policy fixture-policy.json --output fixture-output --target-user fixture --json
+        $LASTEXITCODE | Should -Be 2
+        $auditResult = ($audit -join "`n") | ConvertFrom-Json -ErrorAction Stop
+        $auditResult.status | Should -Be 'unsupported'
     }
 }
