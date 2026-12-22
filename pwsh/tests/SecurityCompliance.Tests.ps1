@@ -10,6 +10,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsPolicyTools.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsAssessment.ps1')
     . (Join-Path $script:SecurityRoot 'Transactions.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -1012,5 +1013,50 @@ Describe 'PDS Windows approved native transaction journal' {
         $fixture.State.one.value | Should -Be 7
         $ledger = Read-PdsSecurityTransactionLedger -Store $script:SecurityTransactionFixtureStore
         (Get-PdsSecurityTransactionRecord -Map $ledger.Data.transactions -Key $next.transaction_id).state | Should -Be 'recovery_required'
+    }
+}
+
+Describe 'PDS disposable Windows administrative coordination store' {
+    It 'creates a protected shared lock and stable private Windows host binding without replacing prior state' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_WINDOWS_STORE -ne '1') {
+        $paths = Get-PdsSecurityWindowsStorePath
+        Test-Path -LiteralPath $paths.Root | Should -BeFalse
+        Initialize-PdsSecurityWindowsHostStore -WhatIf
+        Test-Path -LiteralPath $paths.Root | Should -BeFalse
+        $initialized = Initialize-PdsSecurityWindowsHostStore -Confirm:$false
+        $initialized.Root | Should -BeExactly $paths.Root
+        Assert-PdsSecurityWindowsSharedRead -Path $paths.Root -Directory
+        Assert-PdsSecurityWindowsSharedRead -Path $paths.Lock
+        $transactions = Open-PdsSecurityDirectory -Path $paths.Transactions -Private -AdministratorOnly
+        try {
+            $binding = Get-PdsSecurityWindowsHostBinding -Directory $transactions
+            $binding | Should -Match '^[a-f0-9]{64}$'
+            $secretDigest = Get-PdsSecurityByteDigest -Content (Get-PdsSecurityWindowsBindingSecret -Directory $transactions)
+            Write-PdsSecurityArtifact -Directory $transactions -Name 'fixture-journal.json' -Content ([Text.Encoding]::UTF8.GetBytes('retained local recovery evidence'))
+        }
+        finally { Close-PdsSecurityDirectory -Directory $transactions }
+        $lock = Open-PdsSecurityOperationLock -Path $paths.Lock
+        try {
+            $lockIdentity = [Pds.Security.NativePath]::Identity($lock.Handle)
+            { Initialize-PdsSecurityWindowsHostStore -Confirm:$false } | Should -Throw
+        }
+        finally {
+            $lock.Handle.Dispose()
+            Close-PdsSecurityDirectory -Directory $lock.Directory
+        }
+        $repeat = Initialize-PdsSecurityWindowsHostStore -Confirm:$false
+        $repeat.Lock | Should -BeExactly $paths.Lock
+        $lock = Open-PdsSecurityOperationLock -Path $paths.Lock
+        try { [Pds.Security.NativePath]::Identity($lock.Handle) | Should -BeExactly $lockIdentity }
+        finally {
+            $lock.Handle.Dispose()
+            Close-PdsSecurityDirectory -Directory $lock.Directory
+        }
+        $transactions = Open-PdsSecurityDirectory -Path $paths.Transactions -Private -AdministratorOnly
+        try {
+            (Get-PdsSecurityWindowsHostBinding -Directory $transactions) | Should -BeExactly $binding
+            (Get-PdsSecurityByteDigest -Content (Get-PdsSecurityWindowsBindingSecret -Directory $transactions)) | Should -BeExactly $secretDigest
+            [Text.Encoding]::UTF8.GetString((Read-PdsSecurityArtifact -Directory $transactions -Name 'fixture-journal.json')) | Should -BeExactly 'retained local recovery evidence'
+        }
+        finally { Close-PdsSecurityDirectory -Directory $transactions }
     }
 }

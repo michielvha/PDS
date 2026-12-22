@@ -12,12 +12,23 @@ namespace Pds.Security
     {
         private const uint ReadAttributes = 0x80;
         private const uint GenericRead = 0x80000000;
+        private const uint GenericWrite = 0x40000000;
+        private const uint CreateNew = 1;
         private const uint ShareRead = 1;
         private const uint OpenExisting = 3;
         private const uint BackupSemantics = 0x02000000;
         private const uint OpenReparsePoint = 0x00200000;
         private const uint DirectoryAttribute = 0x10;
         private const uint ReparsePointAttribute = 0x400;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SecurityAttributes
+        {
+            public uint Length;
+            public IntPtr SecurityDescriptor;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool InheritHandle;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct FileTime
@@ -52,6 +63,35 @@ namespace Pds.Security
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CreateDirectoryW(string path, IntPtr attributes);
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CreateSecuredDirectoryW(string path, ref SecurityAttributes attributes);
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern SafeFileHandle CreateSecuredFileW(string path, uint access, uint share,
+            ref SecurityAttributes attributes, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string descriptor,
+            uint revision, out IntPtr securityDescriptor, out uint size);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
+
+        private static SecurityAttributes Security(string descriptor)
+        {
+            IntPtr memory;
+            uint size;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(descriptor, 1, out memory, out size))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return new SecurityAttributes {
+                Length = (uint)Marshal.SizeOf(typeof(SecurityAttributes)),
+                SecurityDescriptor = memory,
+                InheritHandle = false
+            };
+        }
 
         private static FileInformation Information(SafeFileHandle handle)
         {
@@ -108,6 +148,42 @@ namespace Pds.Security
         {
             if (!CreateDirectoryW(path, IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        // Create with the protected ACL atomically. An existing name is never
+        // adopted or re-permissioned here; the caller must verify its identity.
+        public static bool CreateSecuredDirectory(string path, string descriptor)
+        {
+            SecurityAttributes attributes = Security(descriptor);
+            try
+            {
+                if (CreateSecuredDirectoryW(path, ref attributes))
+                    return true;
+                int error = Marshal.GetLastWin32Error();
+                if (error == 183 || error == 80)
+                    return false;
+                throw new Win32Exception(error);
+            }
+            finally { LocalFree(attributes.SecurityDescriptor); }
+        }
+
+        public static bool CreateSecuredEmptyFile(string path, string descriptor)
+        {
+            SecurityAttributes attributes = Security(descriptor);
+            try
+            {
+                using (SafeFileHandle handle = CreateSecuredFileW(path, GenericRead | GenericWrite, 0,
+                    ref attributes, CreateNew, OpenReparsePoint, IntPtr.Zero))
+                {
+                    if (!handle.IsInvalid)
+                        return true;
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 183 || error == 80)
+                        return false;
+                    throw new Win32Exception(error);
+                }
+            }
+            finally { LocalFree(attributes.SecurityDescriptor); }
         }
     }
 }
