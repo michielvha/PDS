@@ -118,8 +118,16 @@ finally {
 '@
             $childScript = $childScript.Replace('REPLACE_FIXTURE_KEY', $relativeKey)
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
-            $credential = [Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name", $password)
-            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Credential $credential -LoadUserProfile -WorkingDirectory ([Environment]::GetFolderPath('System')) -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) -PassThru -ErrorAction Stop
+            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+            $start.UserName = $name
+            $start.Domain = $env:COMPUTERNAME
+            $start.Password = $password
+            $start.LoadUserProfile = $true
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.WorkingDirectory = [Environment]::GetFolderPath('System')
+            foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded)) { $start.ArgumentList.Add($argument) }
+            $process = [Diagnostics.Process]::Start($start)
             for ($attempt = 0; $attempt -lt 120 -and -not (Test-Path -LiteralPath $registryPath); $attempt++) {
                 if ($process.HasExited) { throw 'The controlled ordinary-user process exited before loading its profile.' }
                 Start-Sleep -Milliseconds 250

@@ -14,7 +14,8 @@ from contextlib import contextmanager
 from artifacts import TrustedDirectory
 from apt_packages import load_pins, native_command
 from dependencies import load_release_manifest, stage_release_asset
-from profile_discovery import discover_profiles
+from profile_discovery import discover_profiles, local_host
+from rpm_packages import RpmPackagePin, load_pins as load_rpm_pins
 from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastream
 from scap_results import MAX_XCCDF_RESULT_BYTES, parse_results
 
@@ -26,8 +27,13 @@ def installed_scanner_pin(pins):
     for pin in pins:
         if not pin.sha256:
             raise ValueError("No independently verified distribution package checksum")
-        identity = native_command(["/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}\t${Architecture}", pin.name])
-        if identity != f"install ok installed\t{pin.version}\t{pin.architecture}":
+        if isinstance(pin, RpmPackagePin):
+            identity = native_command(["/usr/bin/rpm", "-q", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}-%{RELEASE}\t%{ARCH}", pin.name])
+            expected = f"{pin.name}\t{pin.epoch}\t{pin.version}\t{pin.architecture}"
+        else:
+            identity = native_command(["/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}\t${Architecture}", pin.name])
+            expected = f"install ok installed\t{pin.version}\t{pin.architecture}"
+        if identity != expected:
             raise ValueError(f"Installed package differs from the exact pin: {pin.name}")
     return scanner_pins[0]
 
@@ -139,12 +145,15 @@ def main():
     parser.add_argument("--audit-role", choices=("workstation", "server"))
     options = parser.parse_args()
     try:
-        if platform.system() != "Linux" or platform.machine() != "x86_64":
-            raise ValueError("Unsupported native APT qualification target")
-        release = platform.freedesktop_os_release()
-        host = {"id": "qualification", "family": "linux", "distribution": release["ID"],
-                "release": release["VERSION_ID"], "role": "workstation", "architecture": "amd64"}
-        pins = [pin for pin in load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
+        if platform.system() != "Linux":
+            raise ValueError("Unsupported native scanner qualification target")
+        host = local_host("server", "qualification")
+        if host["distribution"] in ("fedora", "ol"):
+            _, pins = load_rpm_pins(host["distribution"], host["release"], platform.machine())
+        elif platform.machine() == "x86_64":
+            pins = [pin for pin in load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
+        else:
+            raise ValueError("Unsupported native scanner architecture")
         installed_scanner_pin(pins)
         profiles = discover_profiles(host)
         profile_by_role = {profile["role"]: provider["native_content"] for profile in profiles for provider in profile["providers"]
