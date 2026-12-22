@@ -3,13 +3,19 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bash/common/security"))
 
+from profile_discovery import linux_release
 from rpm_packages import checked_bytes, load_pins, primary_fingerprints, verified_signature
 
 
 class RpmPackageTests(unittest.TestCase):
+    def test_el9_python39_read_only_release_fallback(self):
+        with patch("profile_discovery.platform", object()), patch("profile_discovery.Path.exists", return_value=True), patch("profile_discovery.Path.read_text", return_value='NAME="Oracle Linux"\nID="ol"\nVERSION_ID="9.8"\n'):
+            self.assertEqual({"ID": "ol", "VERSION_ID": "9.8"}, linux_release())
+
     def test_exact_package_sets_and_unqualified_architecture(self):
         for distribution, release, architecture in (("fedora", "43", "x86_64"), ("ol", "9", "x86_64"), ("ol", "9", "aarch64")):
             source, pins = load_pins(distribution, release, architecture)

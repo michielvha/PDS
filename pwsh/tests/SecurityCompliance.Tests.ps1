@@ -89,7 +89,8 @@ Describe 'PDS Microsoft security baseline reference inventory' {
         foreach ($character in ([Guid]::NewGuid().ToString('N') + '!Az9').ToCharArray()) { $password.AppendChar($character) }
         $password.MakeReadOnly()
         $account = $null
-        $process = $null
+        $taskName = "PDS-Security-Fixture-$fixtureId"
+        $registered = $false
         $registryPath = $null
         try {
             # The account and registry value are unique to this disposable hosted VM.
@@ -118,19 +119,21 @@ finally {
 '@
             $childScript = $childScript.Replace('REPLACE_FIXTURE_KEY', $relativeKey)
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
-            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
-            $start.UserName = $name
-            $start.Domain = $env:COMPUTERNAME
-            $start.Password = $password
-            $start.LoadUserProfile = $true
-            $start.UseShellExecute = $false
-            $start.CreateNoWindow = $true
-            $start.WorkingDirectory = [Environment]::GetFolderPath('System')
-            foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded)) { $start.ArgumentList.Add($argument) }
-            $process = [Diagnostics.Process]::Start($start)
+            # This hosted-runner fixture has no interactive desktop. Use an on-demand,
+            # limited task with no trigger and tear it down in the test's finally block.
+            $action = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe') -Argument "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded"
+            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+            $temporaryCredential = [Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name", $password)
+            $null = Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -User $temporaryCredential.UserName -Password ($temporaryCredential.GetNetworkCredential().Password) -RunLevel Limited -ErrorAction Stop
+            $registered = $true
+            $temporaryCredential = $null
+            Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
             for ($attempt = 0; $attempt -lt 120 -and -not (Test-Path -LiteralPath $registryPath); $attempt++) {
-                if ($process.HasExited) { throw 'The controlled ordinary-user process exited before loading its profile.' }
                 Start-Sleep -Milliseconds 250
+            }
+            if (-not (Test-Path -LiteralPath $registryPath)) {
+                $taskInfo = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction Stop
+                throw "The controlled ordinary-user fixture did not load its profile (task result $($taskInfo.LastTaskResult))."
             }
             Test-Path -LiteralPath $registryPath | Should -BeTrue
             $scope = Get-PdsSecurityScope -TargetUser $sid
@@ -148,13 +151,22 @@ finally {
         }
         finally {
             try {
-                if ($process -and -not $process.HasExited) {
-                    if ($registryPath -and (Test-Path -LiteralPath $registryPath)) {
-                        $null = New-ItemProperty -LiteralPath $registryPath -Name 'Stop' -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
+                if ($registered) {
+                    try {
+                        if ($registryPath -and (Test-Path -LiteralPath $registryPath)) {
+                            $null = New-ItemProperty -LiteralPath $registryPath -Name 'Stop' -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
+                        }
+                        for ($attempt = 0; $attempt -lt 40; $attempt++) {
+                            if ((Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State -ne 'Running') { break }
+                            Start-Sleep -Milliseconds 250
+                        }
+                        if ((Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName -ErrorAction Stop }
                     }
-                    if (-not $process.WaitForExit(10000)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue; $null = $process.WaitForExit(10000) }
+                    finally {
+                        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction Stop
+                        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'The disposable user fixture task was not removed.' }
+                    }
                 }
-                if ($process) { $process.Dispose() }
                 if ($account) {
                     try {
                         $ownedProfile = $null

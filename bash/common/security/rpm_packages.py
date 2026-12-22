@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from apt_packages import native_command
 from artifacts import TrustedDirectory
 from dependencies import MAX_ASSET_BYTES
+from profile_discovery import linux_release
 
 
 LOCATIONS = {
@@ -31,6 +32,7 @@ class RpmPackagePin:
     release: str
     architecture: str
     epoch: int
+    registry: str
     version: str
     name: str
     size: int
@@ -40,6 +42,10 @@ class RpmPackagePin:
     def __post_init__(self):
         if (self.distribution, self.release) not in LOCATIONS or self.architecture not in {"x86_64", "aarch64"}:
             raise ValueError("Unsupported RPM distribution identity")
+        expected_registry = LOCATIONS[(self.distribution, self.release)].format(arch=self.architecture)
+        suffix = "Packages/o/" if self.distribution == "fedora" else "getPackage/"
+        if self.registry != expected_registry.removesuffix(suffix) + "repodata/":
+            raise ValueError("Unexpected RPM repository metadata location")
         if self.name not in {"openscap", "openscap-scanner"} or self.epoch != 1 or not re.fullmatch(r"[0-9][A-Za-z0-9._+-]*", self.version):
             raise ValueError("Invalid OpenSCAP RPM package identity")
         if not 0 < self.size <= MAX_ASSET_BYTES or not SHA256.fullmatch(self.sha256):
@@ -163,7 +169,7 @@ def main():
     parser.add_argument("--offline")
     options = parser.parse_args()
     try:
-        host = platform.freedesktop_os_release()
+        host = linux_release()
         release = host["VERSION_ID"].split(".", 1)[0] if host["ID"] == "ol" else host["VERSION_ID"]
         source, pins = load_pins(host["ID"], release, platform.machine())
         print(json.dumps(qualify(source, pins, options.destination, options.offline), indent=2))

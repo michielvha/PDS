@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -24,11 +25,31 @@ class UnsupportedProvider(ValueError):
     """The selected provider lacks a qualified local adapter."""
 
 
+def linux_release():
+    """Read release identity with the Python 3.9 runtime supplied by EL9."""
+    if hasattr(platform, "freedesktop_os_release"):
+        return platform.freedesktop_os_release()
+    path = Path("/etc/os-release")
+    if not path.exists():
+        path = Path("/usr/lib/os-release")
+    identity = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key in ("ID", "VERSION_ID"):
+            tokens = shlex.split(value, comments=False, posix=True)
+            if key in identity or len(tokens) != 1 or not re.fullmatch(r"[A-Za-z0-9._-]+", tokens[0]):
+                raise ValueError("Invalid native OS release identity")
+            identity[key] = tokens[0]
+    if "ID" not in identity:
+        raise ValueError("Missing native OS release identity")
+    return identity
+
+
 def local_host(role, host_id):
     system = platform.system()
     architecture = platform.machine()
     if system == "Linux":
-        distribution = platform.freedesktop_os_release()
+        distribution = linux_release()
         identifier = distribution["ID"]
         release = "rolling" if identifier == "arch" else distribution.get("VERSION_ID", "")
         if identifier in ("rocky", "ol"):

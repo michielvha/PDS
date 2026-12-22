@@ -23,6 +23,10 @@ PDS has Bash functions for Linux, a PowerShell module for Windows, and Homebrew 
 
 The Debian bootstrap still needs a full run on a real Linux host. [Issue #32](https://github.com/michielvha/PDS/issues/32) tracks installation, credential storage, and package validation. Existing scripts do not establish equivalent coverage across platforms.
 
+## Security compliance
+
+The [local security compliance guide](docs/security-compliance.md) covers profile selection, native assessment evidence, reviewed remediation, verification, drift and rollback across Linux, macOS and Windows.
+
 ## Get started
 
 Clone the repository to inspect the scripts and use the functions you need:

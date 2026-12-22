@@ -66,6 +66,17 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
+        "/^bash/common/security/data/rpm-packages\\.json$/"
+      ],
+      "matchStrings": [
+        "\"registry\":\\s*\"(?<registryUrl>[^\"\\n]+)\",\\s*\"name\":\\s*\"(?<depName>[^\"\\n]+)\",\\s*\"version\":\\s*\"(?<currentValue>[^\"\\n]+)\""
+      ],
+      "datasourceTemplate": "rpm",
+      "versioningTemplate": "rpm"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
         "/^bash/common/security/data/mscp-(26|27)-requirements\\.txt$/"
       ],
       "matchStrings": [
