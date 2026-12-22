@@ -421,6 +421,9 @@ jobs:
               cp -R /source /root/pds/bash/common/security
               cp -R /tests /root/pds/tests/security
               chmod -R go-w /root/pds
+              # A minimal OCI userspace may have an empty machine-id before boot.
+              # Assign a new private fixture identity inside this disposable container only.
+              /usr/bin/python3 -E -s -B -c "import os, pathlib, tempfile, uuid; fd, name = tempfile.mkstemp(dir=\"/etc\"); os.close(fd); path = pathlib.Path(name); path.write_text(uuid.uuid4().hex + chr(10), encoding=\"ascii\"); path.chmod(0o444); path.replace(\"/etc/machine-id\")"
               online="$(mktemp -d)"
               offline="$(mktemp -d)"
               /usr/bin/python3 -E -s -B /root/pds/bash/common/security/rpm_packages.py "$online"
@@ -469,7 +472,7 @@ jobs:
   linux-native-guest:
     name: Native Linux guest and reboot (${{ matrix.distribution }} ${{ matrix.release }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -553,6 +556,7 @@ jobs:
           git -c tar.umask=0022 archive HEAD bash/common/security tests/security examples/security-compliance/assess-image.sh > "$fixture/payload/source.tar"
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
           printf '%s\n' "$EXPECTED_DISTRIBUTION" > "$fixture/payload/distribution"
+          if [[ "$EXPECTED_DISTRIBUTION" != arch ]]; then touch "$fixture/payload/prepare-openscap"; fi
           genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
           cat > "$fixture/user-data" <<'CLOUD'
           #cloud-config
@@ -595,7 +599,18 @@ jobs:
           ARCH_BOOT
           fi
           printf 'instance-id: pds-linux-security-ci\nlocal-hostname: pds-linux-ci\n' > "$fixture/meta-data"
-          printf 'version: 2\nethernets: {}\n' > "$fixture/network-config"
+          if [[ "$EXPECTED_DISTRIBUTION" == arch ]]; then
+            printf 'version: 2\nethernets: {}\n' > "$fixture/network-config"
+          else
+            cat > "$fixture/network-config" <<'NETWORK'
+          version: 2
+          ethernets:
+            pds-ci:
+              match:
+                macaddress: "52:54:00:ab:cd:01"
+              dhcp4: true
+          NETWORK
+          fi
           cloud-localds --network-config="$fixture/network-config" "$fixture/seed.img" "$fixture/user-data" "$fixture/meta-data"
       - name: Boot the exact isolated guest and independently verify persistence across reboot
         shell: bash
@@ -607,7 +622,11 @@ jobs:
             firmware=(-drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd" -drive "if=pflash,format=raw,file=$fixture/uefi-vars.fd")
           fi
           boot_guest() {
-            local log="$1"
+            local log="$1" phase="${2:-isolated}"
+            local -a network=(-nic none)
+            if [[ "$phase" == provision ]]; then
+              network=(-nic user,model=virtio-net-pci,mac=52:54:00:ab:cd:01,ipv6=off)
+            fi
             # Some hosted kernels recreate the KVM device after guest shutdown.
             # Re-establish this job user's scoped device ACL for every boot.
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -617,7 +636,7 @@ jobs:
               -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \
               -drive "file=$fixture/seed.img,if=virtio,format=raw,readonly=on" \
               -drive "file=$fixture/payload.iso,media=cdrom,format=raw,readonly=on" \
-              -nic none -display none -serial stdio -monitor none 2>&1 | tee "$log" | awk '/PDS_NATIVE_CI:/ {print; fflush()}'; then
+              "${network[@]}" -display none -serial stdio -monitor none 2>&1 | tee "$log" | awk '/PDS_NATIVE_CI:/ {print; fflush()}'; then
               grep -aE 'bash\[[0-9]+\]:|python3\[[0-9]+\]:|pds-security-ci\.service:|PDS_NATIVE_CI:' "$log" | tail -n 160 || true
               tail -n 30 "$log" || true
               return 1
@@ -631,10 +650,17 @@ jobs:
               return 1
             fi
           }
+          if [[ '${{ matrix.distribution }}' != arch ]]; then
+            boot_guest "$fixture/provision-boot.log" provision
+            validate_evidence "$fixture/provision-boot.log" 'PDS_NATIVE_CI: verified public OpenSCAP dependency and profile setup before NIC removal'
+          fi
           boot_guest "$fixture/first-boot.log"
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete'
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture'
-          if [[ '${{ matrix.distribution }}' == debian ]]; then
+          if [[ '${{ matrix.distribution }}' != arch ]]; then
+            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent'
+          fi
+          if [[ '${{ matrix.distribution }}' == debian || '${{ matrix.distribution }}' == fedora || '${{ matrix.distribution }}' == rocky ]]; then
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback'
           fi
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: prepared for independently restarted guest'
@@ -642,6 +668,9 @@ jobs:
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration'
           if [[ '${{ matrix.distribution }}' == fedora ]]; then
             validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: restored the disposable Fedora root trust anchor to exact mode 0775'
+            if grep -Fq 'PDS_NATIVE_CI: normalized the disposable Fedora machine-id metadata' "$fixture/provision-boot.log" "$fixture/first-boot.log"; then
+              validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: restored the disposable machine-id metadata to exact mode 0664'
+            fi
           fi
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: complete'
 

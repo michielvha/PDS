@@ -1,5 +1,5 @@
 #!/bin/bash
-# Invoked by systemd exclusively inside the network-isolated hosted CI guest.
+# Invoked by systemd exclusively inside the owned disposable hosted CI guest.
 set -euo pipefail
 umask 077
 
@@ -35,12 +35,36 @@ if [[ "$ID" == fedora && "$(stat -c '%a:%u:%g' /)" == 775:0:0 ]]; then
     [[ "$(stat -c '%a:%u:%g' /)" == 755:0:0 ]]
     printf 'PDS_NATIVE_CI: normalized the disposable Fedora root trust anchor from 0775 to 0755\n'
 fi
+stat -c 'PDS_NATIVE_CI: path=%n mode=%a owner=%u:%g' /etc/machine-id
+if [[ "$ID" == fedora && "$(stat -c '%a:%u:%g' /etc/machine-id)" == 664:0:0 ]]; then
+    printf '664\n' > /var/lib/pds-security-ci/machine-id-mode
+    chmod 0644 /etc/machine-id
+    [[ "$(stat -c '%a:%u:%g' /etc/machine-id)" == 644:0:0 ]]
+    printf 'PDS_NATIVE_CI: normalized the disposable Fedora machine-id metadata from 0664 to 0644\n'
+fi
 export PDS_SECURITY_DISPOSABLE_GUEST=1
 if [[ ! -d /var/lib/pds-security-ci/source ]]; then
     install -d -m 700 /var/lib/pds-security-ci/source
     tar --no-same-owner --no-same-permissions -xf /mnt/pds-security-ci/source.tar -C /var/lib/pds-security-ci/source
 fi
 cd /var/lib/pds-security-ci/source
+# An initial disposable boot is reserved for explicit public dependency setup.
+# All assessment, approved changes and restoration execute only after NIC removal.
+if [[ -f /mnt/pds-security-ci/prepare-openscap && ! -f /var/lib/pds-security-ci/scap-ready ]]; then
+    install -d -m 700 /var/lib/pds-security-ci/tools
+    export PDS_SECURITY_TOOL_DIRECTORY=/var/lib/pds-security-ci/tools
+    if [[ "$ID" == debian ]]; then apt-get update -qq; fi
+    source bash/common/security/profiles.sh
+    pds_security setup --profile "linux-$ID-$actual_release-amd64-server" --json
+    touch /var/lib/pds-security-ci/scap-ready
+    touch /etc/cloud/cloud-init.disabled
+    printf 'PDS_NATIVE_CI: verified public OpenSCAP dependency and profile setup before NIC removal\n'
+    /usr/bin/systemctl --no-block poweroff
+    exit 0
+fi
+for interface in /sys/class/net/*; do
+    [[ "${interface##*/}" == lo ]] || { printf 'The native security fixture requires the guest NIC to be absent.\n' >&2; exit 1; }
+done
 if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
     install -d -m 755 /run/sshd
     PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_native_controls.py -v
@@ -48,8 +72,14 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
     printf 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete\n'
     install -d -m 700 /var/lib/pds-security-ci/offline /var/lib/pds-security-ci/tools
     install -m 600 /mnt/pds-security-ci/offline/jq-linux-amd64 /mnt/pds-security-ci/offline/lynis-*.tar.gz /var/lib/pds-security-ci/offline/
-    PDS_SECURITY_NATIVE_COMMAND=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE=/var/lib/pds-security-ci/offline PDS_SECURITY_TOOL_DIRECTORY=/var/lib/pds-security-ci/tools \
-        /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
+    export PDS_SECURITY_NATIVE_COMMAND_OFFLINE=/var/lib/pds-security-ci/offline
+    export PDS_SECURITY_TOOL_DIRECTORY=/var/lib/pds-security-ci/tools
+    if [[ -f /var/lib/pds-security-ci/scap-ready ]]; then export PDS_SECURITY_NATIVE_PREPARED=1; fi
+    PDS_SECURITY_NATIVE_COMMAND=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
     printf 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture\n'
+    if [[ -f /var/lib/pds-security-ci/scap-ready ]]; then
+        PDS_SECURITY_NATIVE_BUILTIN=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
+        printf 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent\n'
+    fi
 fi
 /usr/bin/python3 -E -s -B tests/security/native_reboot_fixture.py

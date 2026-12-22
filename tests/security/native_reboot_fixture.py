@@ -90,6 +90,10 @@ def main():
             root_mode = directory.read("root-mode", max_bytes=16)
         except FileNotFoundError:
             root_mode = None
+        try:
+            machine_id_mode = directory.read("machine-id-mode", max_bytes=16)
+        except FileNotFoundError:
+            machine_id_mode = None
     if result == "reboot":
         # The guest is provisioned once. Stop the disposable guest so the
         # hosted runner can independently boot the same disk again without
@@ -97,6 +101,15 @@ def main():
         Path("/etc/cloud/cloud-init.disabled").touch(mode=0o600, exist_ok=True)
         print("PDS_NATIVE_CI: prepared for independently restarted guest", flush=True)
     else:
+        if machine_id_mode is not None:
+            machine_id = Path("/etc/machine-id")
+            info = os.lstat(machine_id)
+            if machine_id_mode != b"664\n" or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o644) or not stat.S_ISREG(info.st_mode):
+                raise RuntimeError("The disposable machine identity metadata differs from the recorded fixture")
+            os.chmod(machine_id, 0o664)
+            if stat.S_IMODE(os.lstat(machine_id).st_mode) != 0o664:
+                raise RuntimeError("The original disposable machine identity mode could not be restored")
+            print("PDS_NATIVE_CI: restored the disposable machine-id metadata to exact mode 0664", flush=True)
         if root_mode is not None:
             root = Path("/").stat()
             if root_mode != b"775\n" or (root.st_uid, root.st_gid, stat.S_IMODE(root.st_mode)) != (0, 0, 0o755):

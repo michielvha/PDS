@@ -70,7 +70,11 @@ class UnixOperationTests(unittest.TestCase):
         from reports import checked_digest, load_bound_report
 
         paths = host_store_paths()
-        self.assertFalse(paths["root"].exists(), "Disposable public setup requires an unused native store")
+        previous_binding = None
+        if os.environ.get("PDS_SECURITY_NATIVE_PREPARED") == "1" and os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
+            previous_binding = current_host_binding(paths["transactions"])
+        else:
+            self.assertFalse(paths["root"].exists(), "Disposable public setup requires an unused native store")
         offline = Path(os.environ["PDS_SECURITY_NATIVE_COMMAND_OFFLINE"])
         tools = Path(os.environ["PDS_SECURITY_TOOL_DIRECTORY"])
         host = local_host("server" if platform.system() == "Linux" else "workstation", "command-fixture")
@@ -90,6 +94,8 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual(("success", 0), (setup["status"], setup["exit_code"]), setup)
         self.assertEqual(["lynis", "pds"], setup["data"]["providers"])
         binding = current_host_binding(paths["transactions"])
+        if previous_binding is not None:
+            self.assertEqual(previous_binding, binding)
         repeat = self.command("setup", "--policy", self.policy, "--offline", offline, "--json")
         self.assertEqual("success", repeat["status"], repeat)
         self.assertEqual(binding, current_host_binding(paths["transactions"]))
@@ -141,7 +147,17 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual(profile["id"], setup["data"]["policy"])
         self.assertEqual(["lynis", "openscap", "pds"], setup["data"]["providers"])
         audit = self.command("audit", "--profile", profile["id"], "--output", self.output, "--host-id", host["id"], "--json")
-        self.assertIsNotNone(audit["artifact"], audit)
+        if audit["artifact"] is None:
+            # Diagnose the specific local source/identity boundary without exposing
+            # raw machine identity or native report content in public CI logs.
+            current_host_binding(host_store_paths()["transactions"])
+            import scap_runtime
+            content = next(candidate["native_content"] for candidate in profile["providers"] if candidate["id"] == "openscap")
+            _, pins = scap_runtime.distribution_packages(host)
+            diagnostic = self.root / "scap-diagnostic"
+            diagnostic.mkdir(mode=0o700)
+            native = scap_runtime.audit_native_profile(pins, tools / "scap-content", content, diagnostic)
+            self.fail(f"Public audit did not seal a report: {audit}; native scanner outcome={native['outcome']}, coverage={native['coverage']}, errors={native['errors']}, selection_mismatches={native['selection_mismatch_count']}")
         binding = current_host_binding(host_store_paths()["transactions"])
         path = self.output / audit["artifact"]
         report = load_bound_report(path, tools, binding)
@@ -149,6 +165,8 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual({"pds", "lynis", "openscap"}, {provider["id"] for provider in report["providers"]})
         normalized = json.loads((path.parent / "native/openscap/native/normalized.json").read_bytes())
         self.assertTrue(normalized["selection_qualified"], normalized["selection_mismatch_count"])
+        if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
+            self.assertNotEqual("unavailable", normalized["coverage"], normalized["errors"])
         selected = {rule["id"] for rule in normalized["rules"] if rule["selected"] is True}
         required = {rule["id"] for rule in report["checks"] if rule["provider"] == "openscap" and rule["required"]}
         self.assertEqual(selected, required)
