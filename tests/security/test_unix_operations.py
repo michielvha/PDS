@@ -40,6 +40,12 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual(process.returncode, outcome["exit_code"])
         return outcome
 
+    def test_current_source_revision_is_deterministic(self):
+        from profile_discovery import runtime_revision
+        revision = runtime_revision()
+        self.assertRegex(revision, r"^sha256-[a-f0-9]{64}$")
+        self.assertEqual(revision, runtime_revision())
+
     def test_invalid_policy_and_unsupported_principal_change_nothing(self):
         self.policy.write_text('{"target":{}}')
         setup = self.command("setup", "--policy", self.policy, "--json")
