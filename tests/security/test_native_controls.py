@@ -73,8 +73,15 @@ class NativeControlTests(unittest.TestCase):
     def test_real_sshd_evaluates_selected_match_context_without_starting_daemon(self):
         with tempfile.TemporaryDirectory(prefix="pds-sshd-config-") as name:
             directory = Path(name)
-            key = directory / "host-key"
-            subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+            enforce = Path("/sys/fs/selinux/enforce")
+            if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1" and enforce.is_file() and enforce.read_text().strip() == "1":
+                # The guest's own cloud-init created a policy-labelled host key.
+                # Let native sshd read it without creating or relabelling a key in /tmp.
+                key = Path("/etc/ssh/ssh_host_ed25519_key")
+                self.assertTrue(key.is_file() and not key.is_symlink())
+            else:
+                key = directory / "host-key"
+                subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
             config = directory / "sshd_config"
             settings = (f"HostKey {key}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\n"
                         "PermitRootLogin no\nMatch Address 127.0.0.2\n    PasswordAuthentication yes\n")

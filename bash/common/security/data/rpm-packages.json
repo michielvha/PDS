@@ -19,6 +19,15 @@
         "3e6d826d3fbab389c2f38e34bc4d06a08d8b756f",
         "982231759c7467065d0ce9b2a7dd07088b4efbe6"
       ]
+    },
+    {
+      "distribution": "rocky",
+      "release": "9",
+      "key_filename": "rocky-9.key",
+      "key_sha256": "3a66e521e7a4abac9768d889c7cd60a8250f59512b275cf576c8a10ff34624c1",
+      "fingerprints": [
+        "21cb256ae16fc54c6e652949702d426d350d275d"
+      ]
     }
   ],
   "packages": [
@@ -93,6 +102,42 @@
       "size": 64280,
       "sha256": "785726bfb3cf489c9afdf5761aad030880f73756e6cd2732279979459634d7aa",
       "executable_sha256": "130c25ca7c7fa831cba4456c1a1c3b20772a4de37ed57340a555e47003f11571"
+    },
+    {
+      "distribution": "rocky",
+      "release": "9",
+      "architecture": "x86_64",
+      "epoch": 1,
+      "registry": "https://download.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/repodata/",
+      "name": "openscap",
+      "version": "1.3.16-1.el9_9.rocky.0.1",
+      "size": 1999797,
+      "sha256": "49180ad03df1658572bd35d5588dfc0e407602b1c5020f33466656028d850b04",
+      "executable_sha256": ""
+    },
+    {
+      "distribution": "rocky",
+      "release": "9",
+      "architecture": "x86_64",
+      "epoch": 1,
+      "registry": "https://download.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/repodata/",
+      "name": "openscap-scanner",
+      "version": "1.3.16-1.el9_9.rocky.0.1",
+      "size": 58909,
+      "sha256": "69ed3732cbcce79199ac934059d8d0bf80e452ca958200783320cb78251b1ba8",
+      "executable_sha256": "6d1ed5817f07d0147ab6885d157a1f5d6e8a010e5bb0149f2adaa2f7650f0651"
+    },
+    {
+      "distribution": "rocky",
+      "release": "9",
+      "architecture": "noarch",
+      "epoch": 0,
+      "registry": "https://download.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/repodata/",
+      "name": "scap-security-guide",
+      "version": "0.1.83-1.el9_9.rocky.0.1",
+      "size": 2074266,
+      "sha256": "f9d90057f78a3ff422847d04e9e47049eb699aa8cd3bb4c5e9d5da456a449470",
+      "executable_sha256": ""
     }
   ]
 }

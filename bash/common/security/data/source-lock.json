@@ -233,6 +233,12 @@
       "source": "microsoft-sct-reference",
       "release": "2602",
       "sha256": "0fc1619e1b4a3eb88e3268361566eb3e911fe0d714046b4d09e843e8dae495d5"
+    },
+    {
+      "id": "rocky-scap-reference",
+      "source": "rpm-scap-reference",
+      "release": "0.1.83-1.el9_9.rocky.0.1",
+      "sha256": "f9d90057f78a3ff422847d04e9e47049eb699aa8cd3bb4c5e9d5da456a449470"
     }
   ],
   "unqualified": {

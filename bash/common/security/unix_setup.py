@@ -13,12 +13,11 @@ import mscp_provider
 import rpm_packages
 import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
-from dependencies import MAX_ASSET_BYTES, load_release_manifest, stage_platform_jq, stage_release_asset
+from dependencies import stage_platform_jq
 from host_store import ensure_directory, host_store_paths, provision_host_store
 from profile_discovery import DATA, UnsupportedProvider, discover_profiles, policy_payload
 from profile_materialization import materialized_path
 from reports import filter_result
-from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastream
 from unix_assessment import timestamp
 
 
@@ -115,17 +114,8 @@ def prepare_openscap(host, candidate, tools, offline):
     else:
         prepare_scanner_packages(pins, tools, offline)
     content = candidate["native_content"]
-    pin = load_release_manifest().require_asset(content["source_id"])
     with ensure_directory(tools, "scap-archive", 0o700) as archive, ensure_directory(tools, "scap-content", 0o700) as destination:
-        try:
-            pin.verify(archive.read(pin.asset_name, max_bytes=MAX_ASSET_BYTES))
-        except FileNotFoundError:
-            stage_release_asset(pin, archive.path, offline=offline)
-        filename = content["archive_member"].rsplit("/", 1)[-1]
-        try:
-            inspect_datastream(destination.read(filename, max_bytes=MAX_DATASTREAM_BYTES), content)
-        except FileNotFoundError:
-            stage_datastream(pin, content, archive.path, destination.path)
+        scap_runtime.stage_profile_content(content, archive, destination, offline)
         return scap_runtime.inspect_runtime(pins, destination.path, [content])
 
 

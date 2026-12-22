@@ -20,13 +20,22 @@ class RpmPackageTests(unittest.TestCase):
             self.assertEqual({"ID": "ol", "VERSION_ID": "9.8"}, linux_release())
 
     def test_exact_package_sets_and_unqualified_architecture(self):
-        for distribution, release, architecture in (("fedora", "43", "x86_64"), ("ol", "9", "x86_64"), ("ol", "9", "aarch64")):
+        for distribution, release, architecture in (("fedora", "43", "x86_64"), ("ol", "9", "x86_64"), ("ol", "9", "aarch64"), ("rocky", "9", "x86_64")):
             source, pins = load_pins(distribution, release, architecture)
             self.assertEqual({"openscap", "openscap-scanner"}, {pin.name for pin in pins})
             self.assertTrue(all(pin.architecture == architecture and pin.url.startswith("https://") for pin in pins))
             self.assertEqual(64, len(source["key_sha256"]))
         with self.assertRaises(ValueError):
             load_pins("fedora", "43", "aarch64")
+
+    def test_rocky_reference_is_a_separate_data_only_package(self):
+        source, packages = load_pins("rocky", "9", "x86_64", include_reference=True)
+        reference = next(pin for pin in packages if pin.name == "scap-security-guide")
+        self.assertEqual("noarch", reference.architecture)
+        self.assertEqual(0, reference.epoch)
+        self.assertEqual("", reference.executable_sha256)
+        self.assertIn("/Packages/s/", reference.url)
+        self.assertEqual("rocky", source["distribution"])
 
     def test_public_scanner_selection_uses_native_architecture(self):
         host = {"distribution": "ol", "release": "9", "architecture": "arm64"}

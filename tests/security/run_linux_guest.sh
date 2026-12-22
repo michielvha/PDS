@@ -24,6 +24,8 @@ esac
 [[ "$ID" == "$expected_distribution" && "$actual_release" == "$expected_release" && "$(uname -m)" == x86_64 ]]
 printf 'PDS_NATIVE_CI: OS=%s release=%s kernel=%s architecture=%s\n' "$ID" "$actual_release" "$(uname -r)" "$(uname -m)"
 touch /run/pds-security-ci/disposable
+# Preserve native path metadata evidence before qualifying protected storage.
+stat -c 'PDS_NATIVE_CI: path=%n mode=%a owner=%u:%g' / /var /var/lib /var/lib/pds-security-ci
 export PDS_SECURITY_DISPOSABLE_GUEST=1
 if [[ ! -d /var/lib/pds-security-ci/source ]]; then
     install -d -m 700 /var/lib/pds-security-ci/source
@@ -35,5 +37,10 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
     PDS_SECURITY_NATIVE_READBACK=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_native_controls.py -v
     PDS_SECURITY_NATIVE_SYSCTL=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_sysctl_actions.py -v
     printf 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete\n'
+    install -d -m 700 /var/lib/pds-security-ci/offline /var/lib/pds-security-ci/tools
+    install -m 600 /mnt/pds-security-ci/offline/jq-linux-amd64 /mnt/pds-security-ci/offline/lynis-*.tar.gz /var/lib/pds-security-ci/offline/
+    PDS_SECURITY_NATIVE_COMMAND=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE=/var/lib/pds-security-ci/offline PDS_SECURITY_TOOL_DIRECTORY=/var/lib/pds-security-ci/tools \
+        /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
+    printf 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture\n'
 fi
 /usr/bin/python3 -E -s -B tests/security/native_reboot_fixture.py

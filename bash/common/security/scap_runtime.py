@@ -8,14 +8,15 @@ import platform
 import re
 import subprocess
 import sys
+import uuid
 from collections import Counter
 from contextlib import contextmanager
 
 from artifacts import TrustedDirectory
 from apt_packages import load_pins, native_command
-from dependencies import load_release_manifest, stage_release_asset
+from dependencies import MAX_ASSET_BYTES, load_release_manifest, stage_release_asset
 from profile_discovery import discover_profiles, local_host
-from rpm_packages import RpmPackagePin, load_pins as load_rpm_pins
+from rpm_packages import RpmPackagePin, load_pins as load_rpm_pins, stage_reference
 from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastream
 from scap_results import MAX_XCCDF_RESULT_BYTES, parse_results
 
@@ -23,7 +24,7 @@ from scap_results import MAX_XCCDF_RESULT_BYTES, parse_results
 def distribution_packages(host):
     """Resolve exact package pins for an already validated local target."""
     distribution, release = host["distribution"], host["release"]
-    if distribution in ("fedora", "ol"):
+    if distribution in ("fedora", "ol", "rocky"):
         architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(host["architecture"])
         return load_rpm_pins(distribution, release, architecture)
     if host["architecture"] != "amd64":
@@ -75,6 +76,29 @@ def native_scanner_command(descriptor, arguments, *, timeout=180, cwd=None):
         environment.update(HOME=str(cwd), TMPDIR=str(cwd))
     return subprocess.run([f"/proc/self/fd/{descriptor}", *arguments], pass_fds=(descriptor,), env=environment,
                           cwd=cwd, capture_output=True, timeout=timeout, check=False, umask=0o077)
+
+
+def stage_profile_content(content, archive, destination, offline=None):
+    manifest = load_release_manifest()
+    name = content["archive_member"].rsplit("/", 1)[-1]
+    reference = manifest.references.get(content["source_id"])
+    if reference is not None:
+        if reference["source"] != "rpm-scap-reference":
+            raise ValueError("Unsupported OpenSCAP reference artifact source")
+        try:
+            return inspect_datastream(destination.read(name, max_bytes=MAX_DATASTREAM_BYTES), content)
+        except FileNotFoundError:
+            with archive.create_run("rpm-reference-" + uuid.uuid4().hex) as verified:
+                return stage_reference(reference, content, verified.path, destination.path, offline)
+    pin = manifest.require_asset(content["source_id"])
+    try:
+        pin.verify(archive.read(pin.asset_name, max_bytes=MAX_ASSET_BYTES))
+    except FileNotFoundError:
+        stage_release_asset(pin, archive.path, offline=offline)
+    try:
+        return inspect_datastream(destination.read(name, max_bytes=MAX_DATASTREAM_BYTES), content)
+    except FileNotFoundError:
+        return stage_datastream(pin, content, archive.path, destination.path)
 
 
 def inspect_runtime(pins, content_directory, content_profiles):
@@ -167,12 +191,9 @@ def main():
         content_profiles = list(profile_by_role.values())
         if not content_profiles or any(profile["availability"] != "candidate" for profile in content_profiles):
             raise ValueError("No pinned native content for this distribution")
-        manifest = load_release_manifest()
-        pin = manifest.require_asset(content_profiles[0]["source_id"])
         with TrustedDirectory(options.destination, private=True) as destination:
             with destination.create_run("archive") as archive, destination.create_run("content") as content:
-                stage_release_asset(pin, archive.path, offline=options.offline)
-                stage_datastream(pin, content_profiles[0], archive.path, content.path)
+                stage_profile_content(content_profiles[0], archive, content, options.offline)
                 print(json.dumps(inspect_runtime(pins, content.path, content_profiles), indent=2))
                 if options.audit_role:
                     result = audit_native_profile(pins, content.path, profile_by_role[options.audit_role], destination.path)

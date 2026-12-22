@@ -290,13 +290,24 @@
       "providers": [
         {
           "id": "openscap",
-          "content": "ComplianceAsCode Rocky",
-          "profile": "cis-level1-server-if-qualified",
+          "content": "Rocky Linux publisher-adapted RHEL 9 SCAP content",
+          "profile": "rocky-publisher-adapted-cis-level1-server",
           "content_by_release": {
             "9": {
-              "source_id": "complianceascode",
-              "availability": "unavailable",
-              "reason": "No Rocky Linux 9-specific data stream was present in the pinned release archive. Distribution-matched package content requires qualification."
+              "source_id": "rocky-scap-reference",
+              "availability": "candidate",
+              "archive_member": "usr/share/xml/scap/ssg/content/ssg-rl9-ds.xml",
+              "sha256": "e3119eea3d5f76b480599a9ecc72ea49f11c705a65e0c862ebc52b77f7973365",
+              "benchmark_id": "xccdf_org.ssgproject.content_benchmark_RHEL-9",
+              "required_platform": "cpe:/o:rocky:rocky:9",
+              "inventory_count": 1544,
+              "profile_by_role": {
+                "server": {
+                  "id": "xccdf_org.ssgproject.content_profile_cis_server_l1",
+                  "classification": "publisher-adapted-rhel9-cis-level1"
+                }
+              },
+              "source_release": "0.1.83-1.el9_9.rocky.0.1"
             }
           }
         },

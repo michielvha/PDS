@@ -15,14 +15,17 @@ from apt_packages import native_command
 from artifacts import TrustedDirectory
 from dependencies import MAX_ASSET_BYTES
 from profile_discovery import linux_release
+from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream
 
 
 LOCATIONS = {
     ("fedora", "43"): "https://dl.fedoraproject.org/pub/fedora/linux/updates/43/Everything/{arch}/Packages/o/",
     ("ol", "9"): "https://yum.oracle.com/repo/OracleLinux/OL9/appstream/{arch}/getPackage/",
+    ("rocky", "9"): "https://download.rockylinux.org/pub/rocky/9/AppStream/x86_64/os/Packages/{initial}/",
 }
 FEDORA_KEY = Path("/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-43-primary")
-ORACLE_KEY = "https://yum.oracle.com/RPM-GPG-KEY-oracle-ol9"
+PUBLISHER_KEYS = {"ol": "https://yum.oracle.com/RPM-GPG-KEY-oracle-ol9",
+                  "rocky": "https://download.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-9"}
 SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
@@ -40,14 +43,17 @@ class RpmPackagePin:
     executable_sha256: str
 
     def __post_init__(self):
-        if (self.distribution, self.release) not in LOCATIONS or self.architecture not in {"x86_64", "aarch64"}:
+        reference = self.name == "scap-security-guide"
+        if (self.distribution, self.release) not in LOCATIONS or self.architecture not in ({"noarch"} if reference else {"x86_64", "aarch64"}):
             raise ValueError("Unsupported RPM distribution identity")
-        expected_registry = LOCATIONS[(self.distribution, self.release)].format(arch=self.architecture)
-        suffix = "Packages/o/" if self.distribution == "fedora" else "getPackage/"
+        if reference and (self.distribution, self.release) != ("rocky", "9"):
+            raise ValueError("Unexpected data-only RPM source")
+        if self.name not in {"openscap", "openscap-scanner", "scap-security-guide"} or self.epoch != (0 if reference else 1) or not re.fullmatch(r"[0-9][A-Za-z0-9._+-]*", self.version):
+            raise ValueError("Invalid OpenSCAP RPM package identity")
+        expected_registry = LOCATIONS[(self.distribution, self.release)].format(arch=self.architecture, initial=self.name[0])
+        suffix = "getPackage/" if self.distribution == "ol" else f"Packages/{self.name[0]}/"
         if self.registry != expected_registry.removesuffix(suffix) + "repodata/":
             raise ValueError("Unexpected RPM repository metadata location")
-        if self.name not in {"openscap", "openscap-scanner"} or self.epoch != 1 or not re.fullmatch(r"[0-9][A-Za-z0-9._+-]*", self.version):
-            raise ValueError("Invalid OpenSCAP RPM package identity")
         if not 0 < self.size <= MAX_ASSET_BYTES or not SHA256.fullmatch(self.sha256):
             raise ValueError("Invalid RPM package size or checksum")
         if self.name == "openscap-scanner" and not SHA256.fullmatch(self.executable_sha256):
@@ -61,10 +67,10 @@ class RpmPackagePin:
 
     @property
     def url(self):
-        return LOCATIONS[(self.distribution, self.release)].format(arch=self.architecture) + self.filename
+        return LOCATIONS[(self.distribution, self.release)].format(arch=self.architecture, initial=self.name[0]) + self.filename
 
 
-def load_pins(distribution, release, architecture):
+def load_pins(distribution, release, architecture, *, include_reference=False):
     with TrustedDirectory(Path(__file__).absolute().parent / "data") as directory:
         lock = json.loads(directory.read("rpm-packages.json"))
     if lock.get("schema_version") != 1:
@@ -78,6 +84,11 @@ def load_pins(distribution, release, architecture):
     fingerprints = source["fingerprints"]
     if not SHA256.fullmatch(source["key_sha256"]) or not fingerprints or len(fingerprints) != len(set(fingerprints)) or any(not re.fullmatch(r"[a-f0-9]{40}", value) for value in fingerprints):
         raise ValueError("Invalid RPM publisher key pin")
+    if include_reference:
+        references = [pin for pin in all_pins if (pin.distribution, pin.release, pin.name) == (distribution, release, "scap-security-guide")]
+        if len(references) != 1:
+            raise ValueError("No exact Rocky Linux reference package")
+        pins.extend(references)
     return source, pins
 
 
@@ -131,7 +142,7 @@ def qualify(source, pins, destination, offline=None):
                 with TrustedDirectory(FEDORA_KEY.parent) as keys:
                     key = keys.read(FEDORA_KEY.name, max_bytes=1024 * 1024)
             else:
-                key = download(ORACLE_KEY, 1024 * 1024)
+                key = download(PUBLISHER_KEYS[source["distribution"]], 1024 * 1024)
             packages = [(pin, download(pin.url, pin.size)) for pin in pins]
         directory.write_new(source["key_filename"], checked_bytes(key, source["key_sha256"], 1024 * 1024))
         for pin, content in packages:
@@ -150,7 +161,7 @@ def qualify(source, pins, destination, offline=None):
                 directory.verify()
                 output = native_command(["/usr/bin/rpmkeys", *db_options, "--checksig", "--verbose", path])
                 signer = verified_signature(output, source["fingerprints"])
-                identity = native_command(["/usr/bin/rpm", *db_options, "-qp", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}-%{RELEASE}\t%{ARCH}", path])
+                identity = native_command(["/usr/bin/rpm", *db_options, "-qp", "--qf", "%{NAME}\t%{EPOCHNUM}\t%{VERSION}-%{RELEASE}\t%{ARCH}", path])
                 if identity != f"{pin.name}\t{pin.epoch}\t{pin.version}\t{pin.architecture}":
                     raise ValueError("RPM header differs from the pinned package identity")
                 checked_bytes(directory.read(pin.filename, max_bytes=MAX_ASSET_BYTES), pin.sha256, MAX_ASSET_BYTES, pin.size)
@@ -163,6 +174,29 @@ def qualify(source, pins, destination, offline=None):
         return identities
 
 
+def stage_reference(reference, content, archive_directory, destination, offline=None):
+    """Verify the signed publisher RPM and read one exact XML member to stdout."""
+    source, packages = load_pins("rocky", "9", "x86_64", include_reference=True)
+    package = next(pin for pin in packages if pin.name == "scap-security-guide")
+    expected_member = "usr/share/xml/scap/ssg/content/ssg-rl9-ds.xml"
+    if (reference["id"] != content["source_id"] or reference["release"] != package.version
+            or reference["sha256"] != package.sha256 or content["archive_member"] != expected_member):
+        raise ValueError("Rocky data-only source differs from its pinned publisher identity")
+    identities = qualify(source, [package], archive_directory, offline)
+    with TrustedDirectory(archive_directory, private=True) as archive:
+        checked_bytes(archive.read(package.filename, max_bytes=MAX_ASSET_BYTES), package.sha256, MAX_ASSET_BYTES, package.size)
+        payload = native_command(["/usr/bin/rpm2cpio", str(archive.path / package.filename)], binary=True)
+        result = subprocess.run(["/usr/bin/cpio", "-i", "--quiet", "--to-stdout", "./" + expected_member], input=payload,
+                                capture_output=True, timeout=60, check=False, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+        if result.returncode or len(result.stdout) > MAX_DATASTREAM_BYTES:
+            raise ValueError("The signed Rocky reference package has no verified data stream")
+        inventory = inspect_datastream(result.stdout, content)
+        archive.write_new("identities.json", json.dumps(identities, indent=2).encode())
+    with TrustedDirectory(destination, private=True) as directory:
+        directory.write_new(expected_member.rsplit("/", 1)[-1], result.stdout)
+    return inventory
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination")
@@ -170,8 +204,8 @@ def main():
     options = parser.parse_args()
     try:
         host = linux_release()
-        release = host["VERSION_ID"].split(".", 1)[0] if host["ID"] == "ol" else host["VERSION_ID"]
-        source, pins = load_pins(host["ID"], release, platform.machine())
+        release = host["VERSION_ID"].split(".", 1)[0] if host["ID"] in ("ol", "rocky") else host["VERSION_ID"]
+        source, pins = load_pins(host["ID"], release, platform.machine(), include_reference=host["ID"] == "rocky")
         print(json.dumps(qualify(source, pins, options.destination, options.offline), indent=2))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:

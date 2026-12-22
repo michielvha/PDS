@@ -84,7 +84,11 @@ class SupportTests(unittest.TestCase):
         fedora = {**ubuntu_host("server"), "distribution": "fedora", "release": "43"}
         self.assertEqual("draft", provider(fedora, "server", "openscap")["native_content"]["native_profile"]["classification"])
         rocky = {**ubuntu_host("server"), "distribution": "rocky", "release": "9"}
-        self.assertEqual("unavailable", provider(rocky, "server", "openscap")["native_content"]["availability"])
+        rocky_source = provider(rocky, "server", "openscap")["native_content"]
+        self.assertEqual("candidate", rocky_source["availability"])
+        self.assertEqual("rocky-scap-reference", rocky_source["source_id"])
+        self.assertEqual("cpe:/o:rocky:rocky:9", rocky_source["required_platform"])
+        self.assertEqual("publisher-adapted-rhel9-cis-level1", rocky_source["native_profile"]["classification"])
         apple = {"id": "apple", "family": "macos", "release": "27", "architecture": "arm64", "role": "workstation"}
         mscp = provider(apple, "workstation", "mscp")
         self.assertEqual("src/mscp/data/baselines/macos/cis_lvl1_macos_27.0.yaml", mscp["native_content"]["path"])

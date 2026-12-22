@@ -371,6 +371,11 @@ jobs:
             architecture: amd64
             runner: ubuntu-24.04
             image: registry.fedoraproject.org/fedora@sha256:1ace973b468d2a1c986dfe3d29ae1525937af78b13877e45028a5aa955044bcf
+          - distribution: rocky
+            release: '9'
+            architecture: amd64
+            runner: ubuntu-24.04
+            image: quay.io/rockylinux/rockylinux@sha256:7b2eba7b6bf1c5c93f343c5f03a582e4e32ffd7c19187010c6aa2a848bce295a
           - distribution: ol
             release: '9'
             architecture: amd64
@@ -404,9 +409,9 @@ jobs:
                 *) exit 1 ;;
               esac
               if command -v microdnf >/dev/null; then
-                microdnf install -y dnf python3 gnupg2 ca-certificates
+                microdnf install -y dnf python3 gnupg2 ca-certificates cpio
               else
-                dnf install -y --setopt=install_weak_deps=False python3 gnupg2 ca-certificates
+                dnf install -y --setopt=install_weak_deps=False python3 gnupg2 ca-certificates cpio
               fi
               cp -R /source /root/security
               chmod -R go-w /root/security
@@ -456,7 +461,7 @@ jobs:
   linux-native-guest:
     name: Native Linux guest and reboot (${{ matrix.distribution }} ${{ matrix.release }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -533,6 +538,10 @@ jobs:
           if [[ -n "$IMAGE_RESIZE" ]]; then qemu-img resize "$fixture/guest.qcow2" "$IMAGE_RESIZE"; fi
           if [[ "$IMAGE_FIRMWARE" == uefi ]]; then cp /usr/share/OVMF/OVMF_VARS_4M.fd "$fixture/uefi-vars.fd"; fi
           mkdir "$fixture/payload"
+          mkdir -m 700 "$fixture/pinned-tools" "$fixture/payload/offline"
+          /usr/bin/python3 -E -s -B bash/common/security/dependencies.py stage-jq "$fixture/pinned-tools"
+          /usr/bin/python3 -E -s -B bash/common/security/lynis_bundle.py stage "$fixture/pinned-tools"
+          install -m 0644 "$fixture/pinned-tools/jq-linux-amd64" "$fixture/pinned-tools"/lynis-*.tar.gz "$fixture/payload/offline/"
           git -c tar.umask=0022 archive HEAD bash/common/security tests/security > "$fixture/payload/source.tar"
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
           printf '%s\n' "$EXPECTED_DISTRIBUTION" > "$fixture/payload/distribution"
@@ -554,7 +563,7 @@ jobs:
                 Type=oneshot
                 StandardOutput=journal+console
                 StandardError=journal+console
-                TimeoutStartSec=10min
+                TimeoutStartSec=15min
                 ExecStart=/bin/bash -euc 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; tar -xOf /mnt/source.tar tests/security/run_linux_guest.sh > /run/pds-security-ci-guest.sh; umount /mnt; /bin/bash /run/pds-security-ci-guest.sh'
                 [Install]
                 WantedBy=multi-user.target
@@ -589,7 +598,7 @@ jobs:
             # Re-establish this job user's scoped device ACL for every boot.
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
             /usr/bin/python3 -E -s -B -c 'import fcntl, os; fd=os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC); assert fcntl.ioctl(fd, 0xAE00, 0)==12; os.close(fd)'
-            if ! timeout --signal=TERM --kill-after=20s 8m qemu-system-x86_64 \
+            if ! timeout --signal=TERM --kill-after=20s 15m qemu-system-x86_64 \
               -accel kvm -cpu host -m 2048 -smp 2 "${firmware[@]}" \
               -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \
               -drive "file=$fixture/seed.img,if=virtio,format=raw,readonly=on" \
@@ -610,6 +619,10 @@ jobs:
           }
           boot_guest "$fixture/first-boot.log"
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete'
+          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture'
+          if [[ '${{ matrix.distribution }}' == debian ]]; then
+            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback'
+          fi
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: prepared for independently restarted guest'
           boot_guest "$fixture/restarted-boot.log"
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration'

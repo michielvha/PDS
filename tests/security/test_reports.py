@@ -39,6 +39,15 @@ class ScapResultTests(unittest.TestCase):
     def inventory(self, rule_ids):
         return {"sha256": DIGEST, "benchmark_id": "benchmark", "profile_id": "profile", "rules": rule_ids}
 
+    def test_all_selected_not_applicable_retains_raw_results_but_no_qualified_coverage(self):
+        from scap_results import parse_results
+        raw = self.native_results([("one", "notapplicable"), ("two", "notapplicable"), ("three", "notselected")])
+        report = parse_results(raw, self.inventory(["one", "two", "three"]), 0, elevated=True)
+        self.assertEqual("unavailable", report["coverage"])
+        self.assertEqual("incomplete", report["outcome"])
+        self.assertEqual(["native_applicability_unqualified"], report["errors"])
+        self.assertEqual(["notapplicable", "notapplicable", "notselected"], [rule["native_result"] for rule in report["rules"]])
+
     def test_scap_results_preserve_every_native_outcome_and_unselected_rule(self):
         from scap_results import parse_results
         results = [("one", "pass"), ("two", "fail"), ("three", "notapplicable"), ("four", "notselected"),

@@ -157,7 +157,7 @@ def load_release_manifest(data_directory=None):
         repositories[record["id"]] = record
     references = {}
     for record in manifest.get("references", []):
-        if (set(record) != {"id", "source", "release", "sha256"} or record["source"] != "microsoft-sct-reference"
+        if (set(record) != {"id", "source", "release", "sha256"} or record["source"] not in ("microsoft-sct-reference", "rpm-scap-reference")
                 or not SAFE_ID.fullmatch(record["id"]) or not SAFE_ID.fullmatch(record["release"])
                 or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])):
             raise ValueError("Invalid pinned data-only reference identity")

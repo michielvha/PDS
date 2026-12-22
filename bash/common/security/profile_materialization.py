@@ -21,11 +21,17 @@ def select_profile(profile_id, host_id):
         raise UnsupportedProvider("The built-in profile does not match the native host")
     candidate = matches[0]
     host["role"] = candidate["role"]
-    ubuntu = (host["family"] == "linux" and host["distribution"] == "ubuntu" and host["release"] in ("22.04", "24.04")
-              and host["architecture"] == "amd64" and host["role"] in ("workstation", "server"))
+    linux = host["family"] == "linux"
+    apt = (linux and (host["distribution"], host["release"]) in (("ubuntu", "22.04"), ("ubuntu", "24.04"), ("debian", "12"), ("debian", "13"))
+           and host["architecture"] == "amd64" and host["role"] in ("workstation", "server"))
+    fedora = (linux and host["distribution"] == "fedora" and host["release"] == "43" and host["architecture"] == "amd64"
+              and host["role"] in ("workstation", "server"))
+    oracle = (linux and host["distribution"] == "ol" and host["release"] == "9"
+              and host["architecture"] in ("amd64", "arm64") and host["role"] == "server")
+    rocky = (linux and host["distribution"] == "rocky" and host["release"] == "9" and host["architecture"] == "amd64" and host["role"] == "server")
     apple = (host["family"] == "macos" and host["role"] == "workstation"
              and (host["release"], host["architecture"]) in (("26", "arm64"), ("26", "x64"), ("27", "arm64")))
-    if not (ubuntu or apple):
+    if not (apt or fedora or oracle or rocky or apple):
         raise UnsupportedProvider("The built-in profile requires qualified native source selection evidence")
     return host, candidate
 

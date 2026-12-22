@@ -93,6 +93,8 @@ def inspect_datastream(data, content):
     if len(benchmarks) != 1:
         raise ValueError("Expected exactly one pinned XCCDF benchmark")
     benchmark = benchmarks[0]
+    if content.get("required_platform") and content["required_platform"] not in {item.get("idref") for item in benchmark.findall(XCCDF + "platform")}:
+        raise ValueError("The publisher benchmark lacks its pinned target platform")
     rule_ids = [rule.get("id") for rule in benchmark.iter(XCCDF + "Rule")]
     if (len(rule_ids) != content["inventory_count"] or not all(rule_ids)
             or len(rule_ids) != len(set(rule_ids))):

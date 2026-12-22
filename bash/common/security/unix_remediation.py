@@ -8,7 +8,6 @@ import re
 import uuid
 from pathlib import Path
 
-import apt_packages
 import lynis_bundle
 import mscp_provider
 import scap_runtime
@@ -52,7 +51,7 @@ def verify_provider_tools(host, resolved, report, tools):
                 raise Conflict("The local Lynis release differs from the assessed release")
         elif provider_id == "openscap":
             candidate = next(item for item in candidates if item["id"] == provider_id)
-            pins = [pin for pin in apt_packages.load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
+            _, pins = scap_runtime.distribution_packages(host)
             scanner = scap_runtime.installed_scanner_pin(pins)
             if scanner.version != observed["version"]:
                 raise Conflict("The local OpenSCAP executable version changed")

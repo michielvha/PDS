@@ -104,7 +104,15 @@ class UnixOperationTests(unittest.TestCase):
         self.assertEqual(before, collect()["native"])
         self.assertRegex(report["pds_revision"], r"^sha256-[a-f0-9]{64}$")
         self.assertIn("native/host-binding.json", {item["path"] for item in report["artifacts"]})
-        self.verify_approved_action(host, control, catalogue, tools, binding)
+        from unix_actions import available_actions
+        if control_id in available_actions(host):
+            self.verify_approved_action(host, control, catalogue, tools, binding)
+            if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
+                print("PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback", flush=True)
+        else:
+            self.assertTrue(all(check["remediation"] != "automated" for check in required))
+            if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
+                print("PDS_NATIVE_CI: unresolved automatic eligibility preserved as manual", flush=True)
 
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_BUILTIN") == "1" and os.geteuid() == 0, "requires a native qualified Ubuntu scanner and disposable runner")
     def test_builtin_profile_keeps_exact_native_selection_and_required_outcomes(self):

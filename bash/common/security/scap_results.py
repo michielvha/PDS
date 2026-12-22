@@ -91,7 +91,10 @@ def parse_results(raw, inventory, exit_code, *, elevated):
         errors.append("inconsistent_engine_status")
     if not elevated:
         errors.append("insufficient_privilege")
-    report["coverage"] = "partial" if selected else "unavailable"
+    all_not_applicable = bool(selected) and all(rule["assessment"] == "not_applicable" for rule in selected)
+    if all_not_applicable:
+        errors.append("native_applicability_unqualified")
+    report["coverage"] = "partial" if selected and not all_not_applicable else "unavailable"
     complete = selected and not errors and all(rule["assessment"] in ("pass", "fail", "not_applicable") for rule in selected)
     if complete:
         report["coverage"] = "complete"
