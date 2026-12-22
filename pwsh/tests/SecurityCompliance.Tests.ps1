@@ -503,44 +503,6 @@ Describe 'PDS security profile and identity contracts' {
                 $difference = ($compared.Output -join "`n") | ConvertFrom-Json
                 $difference.comparison | Should -Be 'comparable'
                 $difference.changes[0].change | Should -Be 'resolved_finding'
-                $installed = New-PdsSecurityRunDirectory -Directory $directory -Name 'report-installed-module'
-                $fixtureModule = $null
-                $previousToolDirectory = $env:PDS_SECURITY_TOOL_DIRECTORY
-                try {
-                    $moduleRoot = Join-Path $installed.Path 'module'
-                    $scriptRoot = Join-Path $installed.Path 'scripts'
-                    $null = New-Item -ItemType Directory -Path $moduleRoot, $scriptRoot
-                    Copy-Item -Path (Join-Path $PSScriptRoot '../module/*') -Destination $moduleRoot -Recurse
-                    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../scripts/security.ps1') -Destination $scriptRoot
-                    $packagedData = Join-Path $moduleRoot 'Private/Security/data'
-                    $null = New-Item -ItemType Directory -Path $packagedData
-                    Copy-Item -Path (Join-Path $source '*') -Destination $packagedData
-                    $env:PDS_SECURITY_TOOL_DIRECTORY = $tools.Path
-                    $fixtureModule = Import-Module -Name (Join-Path $moduleRoot 'PDS.psm1') -Prefix Fixture -PassThru -DisableNameChecking -ErrorAction Stop
-                    $publicResult = Compare-FixturePdsSecurityReport -Before $reportPaths[0] -After $reportPaths[1]
-                    $publicResult.schema_version | Should -Be 1
-                    $publicResult.exit_code | Should -Be 0
-                    $publicResult.data.changes[0].change | Should -Be 'resolved_finding'
-                    $profileResult = Get-FixturePdsSecurityProfile
-                    $profileResult.status | Should -Be 'unsupported'
-                    $profileResult.exit_code | Should -Be 2
-                    $cli = Join-Path $scriptRoot 'security.ps1'
-                    $cliOutput = & (Join-Path $PSHOME 'pwsh.exe') -NoLogo -NoProfile -File $cli diff --before $reportPaths[0] --after $reportPaths[1] --json
-                    $LASTEXITCODE | Should -Be 0
-                    $cliResult = ($cliOutput -join "`n") | ConvertFrom-Json -ErrorAction Stop
-                    $cliResult.data.changes[0].change | Should -Be 'resolved_finding'
-                    $artifact = Join-Path $beforeRun.Path 'native/pds.json'
-                    [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('changed-fixture'))
-                    $publicFailure = Compare-FixturePdsSecurityReport -Before $reportPaths[0] -After $reportPaths[1]
-                    $publicFailure.status | Should -Be 'integrity_error'
-                    $publicFailure.exit_code | Should -Be 3
-                    [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('private-native-evidence'))
-                }
-                finally {
-                    if ($fixtureModule) { Remove-Module -ModuleInfo $fixtureModule -ErrorAction SilentlyContinue }
-                    $env:PDS_SECURITY_TOOL_DIRECTORY = $previousToolDirectory
-                    Close-PdsSecurityDirectory -Directory $installed
-                }
                 $after.scope.privilege = 'unprivileged'
                 $payload = @{ before = $before; after = $after } | ConvertTo-Json -Depth 20 -Compress
                 $compared = Invoke-PdsSecurityPinnedJq -Path $jqExecutable -Arguments @('-e', '-L', $data.Path, '-f', (Join-Path $data.Path 'compare-assessments.jq')) -InputJson $payload
@@ -752,6 +714,44 @@ Describe 'PDS completed Windows assessment evidence' {
                 $difference = Compare-PdsSecurityAssessmentReportInternal -Before $reportPaths[0] -After $reportPaths[1] -JqExecutable $jq
                 $difference.comparison | Should -Be 'comparable'
                 $difference.changes[0].change | Should -Be 'resolved_finding'
+                $installed = New-PdsSecurityRunDirectory -Directory $directory -Name 'report-installed-module'
+                $fixtureModule = $null
+                $previousToolDirectory = $env:PDS_SECURITY_TOOL_DIRECTORY
+                try {
+                    $moduleRoot = Join-Path $installed.Path 'module'
+                    $scriptRoot = Join-Path $installed.Path 'scripts'
+                    $null = New-Item -ItemType Directory -Path $moduleRoot, $scriptRoot
+                    Copy-Item -Path (Join-Path $PSScriptRoot '../module/*') -Destination $moduleRoot -Recurse
+                    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../scripts/security.ps1') -Destination $scriptRoot
+                    $packagedData = Join-Path $moduleRoot 'Private/Security/data'
+                    $null = New-Item -ItemType Directory -Path $packagedData
+                    Copy-Item -Path (Join-Path $source '*') -Destination $packagedData
+                    $env:PDS_SECURITY_TOOL_DIRECTORY = $tools.Path
+                    $fixtureModule = Import-Module -Name (Join-Path $moduleRoot 'PDS.psm1') -Prefix Fixture -PassThru -DisableNameChecking -ErrorAction Stop
+                    $publicResult = Compare-FixturePdsSecurityReport -Before $reportPaths[0] -After $reportPaths[1]
+                    $publicResult.schema_version | Should -Be 1
+                    $publicResult.exit_code | Should -Be 0
+                    $publicResult.data.changes[0].change | Should -Be 'resolved_finding'
+                    $profileResult = Get-FixturePdsSecurityProfile
+                    $profileResult.status | Should -Be 'unsupported'
+                    $profileResult.exit_code | Should -Be 2
+                    $cli = Join-Path $scriptRoot 'security.ps1'
+                    $cliOutput = & (Join-Path $PSHOME 'pwsh.exe') -NoLogo -NoProfile -File $cli diff --before $reportPaths[0] --after $reportPaths[1] --json
+                    $LASTEXITCODE | Should -Be 0
+                    $cliResult = ($cliOutput -join "`n") | ConvertFrom-Json -ErrorAction Stop
+                    $cliResult.data.changes[0].change | Should -Be 'resolved_finding'
+                    $artifact = Join-Path $beforeRun.Path 'native/pds.json'
+                    [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('changed-fixture'))
+                    $publicFailure = Compare-FixturePdsSecurityReport -Before $reportPaths[0] -After $reportPaths[1]
+                    $publicFailure.status | Should -Be 'integrity_error'
+                    $publicFailure.exit_code | Should -Be 3
+                    [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('private-native-evidence'))
+                }
+                finally {
+                    if ($fixtureModule) { Remove-Module -ModuleInfo $fixtureModule -ErrorAction SilentlyContinue }
+                    $env:PDS_SECURITY_TOOL_DIRECTORY = $previousToolDirectory
+                    Close-PdsSecurityDirectory -Directory $installed
+                }
                 $artifact = Join-Path $beforeRun.Path 'native/pds.json'
                 [IO.File]::WriteAllBytes($artifact, [Text.Encoding]::UTF8.GetBytes('changed-fixture'))
                 { Read-PdsSecurityAssessmentReport -Path $reportPaths[0] -JqExecutable $jq } | Should -Throw

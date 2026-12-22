@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SECURITY = Path(__file__).resolve().parents[2] / "bash/common/security"
@@ -22,6 +23,8 @@ class HostStoreTests(unittest.TestCase):
         cls.addClassCleanup(sys.path.remove, str(SECURITY))
         import artifacts
         import host_store
+        import host_identity
+        cls.identity = host_identity
         cls.artifacts = artifacts
         cls.store = host_store
 
@@ -76,6 +79,29 @@ class HostStoreTests(unittest.TestCase):
             self.provision()
         self.assertEqual([], list(target.iterdir()))
 
+    def test_administrative_binding_reuses_its_secret_and_rejects_another_machine(self):
+        paths = self.provision()
+        secret = paths["transactions"] / self.identity.SECRET_NAME
+        self.assertEqual(0o600, stat.S_IMODE(secret.stat().st_mode))
+        self.assertEqual(32, secret.stat().st_size)
+        with patch.object(self.identity, "application_host_id", return_value="a" * 64):
+            previous = self.identity.current_host_binding(paths["transactions"], owner_uid=self.uid)
+            self.provision()
+            self.assertEqual(previous, self.identity.current_host_binding(paths["transactions"], owner_uid=self.uid))
+        with patch.object(self.identity, "application_host_id", return_value="b" * 64):
+            self.assertNotEqual(previous, self.identity.current_host_binding(paths["transactions"], owner_uid=self.uid))
+
+    def test_missing_binding_for_existing_recovery_store_refuses_replacement(self):
+        paths = self.provision()
+        secret = paths["transactions"] / self.identity.SECRET_NAME
+        with self.artifacts.TrustedDirectory(paths["transactions"], private=True, owner_uid=self.uid) as transactions:
+            transactions.write_new("transaction-ledger.json", b"recovery evidence")
+        secret.unlink()
+        with self.assertRaises(self.artifacts.UnsafePath):
+            self.provision()
+        self.assertFalse(secret.exists())
+        self.assertEqual(b"recovery evidence", (paths["transactions"] / "transaction-ledger.json").read_bytes())
+
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_STORE_USER") and os.geteuid() == 0, "requires a disposable elevated Unix runner")
     def test_native_unprivileged_audit_lock_and_private_admin_store(self):
         account = pwd.getpwnam(os.environ["PDS_SECURITY_NATIVE_STORE_USER"])
@@ -85,6 +111,12 @@ class HostStoreTests(unittest.TestCase):
         shutil.copyfile(SECURITY / "artifacts.py", source)
         source.chmod(0o644)
         paths = self.provision()
+        pseudonym = self.identity.application_host_id()
+        self.assertEqual(64, len(pseudonym))
+        self.assertEqual(pseudonym, self.identity.application_host_id())
+        binding = self.identity.current_host_binding(paths["transactions"])
+        self.assertNotEqual(pseudonym, binding)
+        self.assertEqual(binding, self.identity.current_host_binding(paths["transactions"]))
         fixture = """
 import os, sys
 sys.path.insert(0, sys.argv[1])

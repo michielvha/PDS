@@ -89,7 +89,22 @@ class UnixAssessmentTests(unittest.TestCase):
         lynis = os.environ["PDS_LYNIS_TOOL_DIRECTORY"]
         openscap = os.environ.get("PDS_SCAP_CONTENT_DIRECTORY")
         policy = self.prepare_policy(host, lynis=lynis, openscap=openscap)
-        result = self.reports.load(self.run_audit(host, lynis_directory=lynis, openscap_directory=openscap), self.tools)
+        binding_directory = None
+        if os.geteuid() == 0:
+            from host_store import provision_host_store
+            from host_identity import current_host_binding
+            binding_directory = provision_host_store(self.root)["transactions"]
+        report_path = self.run_audit(host, lynis_directory=lynis, openscap_directory=openscap, binding_directory=binding_directory)
+        result = self.reports.load(report_path, self.tools)
+        if binding_directory is not None:
+            binding = current_host_binding(binding_directory)
+            self.assertEqual(result, self.reports.load_bound_report(report_path, self.tools, binding))
+            self.assertNotIn(binding, report_path.read_text())
+            with self.assertRaises(ValueError):
+                self.reports.load_bound_report(report_path, self.tools, "0" * 64)
+        else:
+            with self.assertRaises(ValueError):
+                self.reports.load_bound_report(report_path, self.tools, "0" * 64)
         self.assertEqual({(rule["provider"], rule["id"]) for rule in policy["rules"]}, {(check["provider"], check["id"]) for check in result["checks"]})
         self.assertEqual({"pds", "lynis"} | ({"openscap"} if openscap else set()), {provider["id"] for provider in result["providers"]})
         self.assertEqual("elevated" if os.geteuid() == 0 else "unprivileged", result["scope"]["privilege"])

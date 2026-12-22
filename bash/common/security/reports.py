@@ -1,6 +1,7 @@
 """Seal private assessment evidence and compare verified completed reports."""
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -159,3 +160,25 @@ def compare(before, after, tools):
     first = load(before, tools)
     second = load(after, tools)
     return filter_result(tools, {"before": first, "after": second})
+
+
+def load_bound_report(report_path, tools, binding):
+    """Verify a completed elevated report against the private local host binding."""
+    if not isinstance(binding, str) or not re.fullmatch(r"[a-f0-9]{64}", binding):
+        raise ValueError("Invalid current administrative host binding")
+    report = load(report_path, tools)
+    if report["scope"]["privilege"] != "elevated":
+        raise ValueError("An actionable report must record elevated scope")
+    matches = [item for item in report["artifacts"] if item["path"] == "native/host-binding.json"]
+    if len(matches) != 1:
+        raise ValueError("The completed report has no verified local host binding")
+    with TrustedDirectory(Path(report_path).absolute().parent / "native", private=True, owner_uid=0) as native:
+        raw = native.read("host-binding.json", max_bytes=1024)
+    if not hmac.compare_digest(matches[0]["sha256"], checked_digest(raw)):
+        raise ValueError("The sealed administrative host binding changed")
+    recorded = decoded(raw)
+    if (not isinstance(recorded, dict) or set(recorded) != {"schema_version", "binding"} or recorded["schema_version"] != 1
+            or not isinstance(recorded["binding"], str) or not re.fullmatch(r"[a-f0-9]{64}", recorded["binding"])
+            or not hmac.compare_digest(recorded["binding"], binding)):
+        raise ValueError("The completed report belongs to a different administrative host binding")
+    return report

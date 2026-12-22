@@ -6,6 +6,7 @@ import stat
 from pathlib import Path
 
 from artifacts import OperationLock, TrustedDirectory, UnsafePath
+from host_identity import provision_binding_secret
 
 
 STORE_NAME = "pds-security"
@@ -89,7 +90,8 @@ def provision_host_store(parent=None, *, owner_uid=0):
         with ensure_directory(existing, STORE_NAME, 0o755) as root:
             ensure_lock(root)
             with OperationLock(paths["lock"], owner_uid=owner_uid):
-                for name in ("transactions", "tools"):
-                    with ensure_directory(root, name, 0o700):
-                        pass
+                with ensure_directory(root, "transactions", 0o700) as transactions:
+                    provision_binding_secret(transactions)
+                with ensure_directory(root, "tools", 0o700):
+                    pass
     return paths

@@ -12,6 +12,7 @@ import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
 from apt_packages import load_pins
 from dependencies import load_release_manifest
+from host_identity import current_host_binding
 from profile_discovery import DATA, discover_profiles, local_host, policy_input
 from reports import checked_digest, encoded, filter_result, finish_assessment
 
@@ -68,7 +69,7 @@ def collect_openscap(host, candidate, directory, content_directory):
 
 
 def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools, *, revision, lynis_directory=None,
-          openscap_directory=None, ssh_scope=None, lock_owner=0):
+          openscap_directory=None, ssh_scope=None, lock_owner=0, binding_directory=None):
     """Run machine-scope assessment with explicitly provisioned dependencies.
 
     This coordinator is internal until the supported provider and principal
@@ -81,6 +82,12 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
     with OperationLock(lock_path, owner_uid=lock_owner), TrustedDirectory(output) as parent:
         with parent.create_run("audit-" + uuid.uuid4().hex) as run, run.create_run("native") as native, run.create_run("execution") as execution:
             started = timestamp()
+            binding = None
+            if binding_directory is not None:
+                if os.geteuid() != 0 or lock_owner != 0:
+                    raise PermissionError("A private administrative host binding requires root ownership")
+                binding = current_host_binding(binding_directory)
+                native.write_new("host-binding.json", encoded({"schema_version": 1, "binding": binding}))
             host_path = native.path / "host.json"
             native.write_new("host.json", encoded(host))
             payload = policy_input(policy_path, host_path, exceptions_path, started.split("T")[0])
@@ -101,4 +108,6 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
                     else:
                         raise ValueError("The requested assessment provider lacks a qualified local adapter or provisioned dependency")
                     providers.append(result)
+            if binding is not None and current_host_binding(binding_directory) != binding:
+                raise ValueError("The native administrative host binding changed during assessment")
             return finish_assessment(run, resolved, host, scope, providers, tools, revision=revision, started_at=started, finished_at=timestamp())
