@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import mscp_provider
+
 from artifacts import TrustedDirectory
 from dependencies import load_release_manifest
 from lynis_audit import core_inventory
@@ -19,8 +21,11 @@ def select_profile(profile_id, host_id):
         raise UnsupportedProvider("The built-in profile does not match the native host")
     candidate = matches[0]
     host["role"] = candidate["role"]
-    if not (host["family"] == "linux" and host["distribution"] == "ubuntu" and host["release"] in ("22.04", "24.04")
-            and host["architecture"] == "amd64" and host["role"] in ("workstation", "server")):
+    ubuntu = (host["family"] == "linux" and host["distribution"] == "ubuntu" and host["release"] in ("22.04", "24.04")
+              and host["architecture"] == "amd64" and host["role"] in ("workstation", "server"))
+    apple = (host["family"] == "macos" and host["role"] == "workstation"
+             and (host["release"], host["architecture"]) in (("26", "arm64"), ("26", "x64"), ("27", "arm64")))
+    if not (ubuntu or apple):
         raise UnsupportedProvider("The built-in profile requires qualified native source selection evidence")
     return host, candidate
 
@@ -59,6 +64,11 @@ def materialize(host, profile, tools):
             selected = set(inventory["selected_rules"])
             providers.append({"id": "openscap", "profile": inventory["profile_id"], "version": content["source_release"], "digest": inventory["sha256"]})
             rules.extend(source_rule("openscap", rule, selected=rule in selected, required=rule in selected) for rule in inventory["rules"])
+        elif identifier == "mscp":
+            prepared = mscp_provider.prepared(host, tools)
+            content = prepared["content"]
+            providers.append({"id": "mscp", "profile": candidate["profile"], "version": content["source_release"], "digest": content["sha256"]})
+            rules.extend(source_rule("mscp", rule, required=True) for rule in prepared["inventory"])
         else:
             raise UnsupportedProvider("The built-in provider lacks qualified local content")
     policy = {"schema_version": 1, "id": profile["id"], "target": {key: value for key, value in host.items() if key != "id"},

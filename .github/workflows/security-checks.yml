@@ -289,6 +289,23 @@ jobs:
           fi
           sudo env PDS_SECURITY_NATIVE_AUDIT=1 PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" PDS_LYNIS_TOOL_DIRECTORY="$native_dir/tools" PDS_SCAP_CONTENT_DIRECTORY="$native_scap" \
             /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_assessment.py -v
+          if [[ "$(uname -s)" == Darwin ]]; then
+            source_id="mscp-$(sw_vers -productVersion | cut -d. -f1)"
+            mscp_source="$(mktemp -d "$RUNNER_TEMP/pds-mscp-elevated-source.XXXXXX")"
+            mscp_source="$(cd "$mscp_source" && pwd -P)"
+            mscp_runtime="$(mktemp -d "$RUNNER_TEMP/pds-mscp-elevated-runtime.XXXXXX")"
+            mscp_runtime="$(cd "$mscp_runtime" && pwd -P)"
+            mscp_wheels="$(mktemp -d "$RUNNER_TEMP/pds-mscp-elevated-wheels.XXXXXX")"
+            mscp_wheels="$(cd "$mscp_wheels" && pwd -P)"
+            /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "$source_id" "$mscp_source"
+            interpreter="$(/usr/bin/python3 -E -s -B bash/common/security/mscp_interpreter.py "$mscp_runtime")"
+            "$interpreter" -E -s -B bash/common/security/mscp_python.py "$source_id" "$mscp_source" "$mscp_wheels"
+            sudo install -m 0600 "$mscp_source"/*.tar.gz "$mscp_runtime"/*.tar.gz "$native_dir/offline/"
+            sudo mkdir -m 0700 "$native_dir/offline/$source_id-wheels"
+            sudo install -m 0600 "$mscp_wheels"/wheelhouse/*.whl "$native_dir/offline/$source_id-wheels/"
+            sudo env PDS_SECURITY_NATIVE_MSCP_PUBLIC=1 PDS_SECURITY_NATIVE_STORE_USER="$(id -un)" PDS_SECURITY_NATIVE_COMMAND_OFFLINE="$native_dir/offline" PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" \
+              /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_operations.py -v
+          fi
           if [[ "$(uname -s)" == Linux ]]; then
             sudo env PDS_SECURITY_NATIVE_BUILTIN=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE="$native_dir/offline" PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" \
               /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_operations.py -v

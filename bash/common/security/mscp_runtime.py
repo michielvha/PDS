@@ -17,12 +17,12 @@ from mscp_generator import check_rule_ids, isolate_script
 from mscp_results import MAX_NATIVE_BYTES, parse
 
 
-def generated_inputs(directory, source_id):
+def generated_inputs(directory, source_id, *, owner_uid=0):
     manifest = load_release_manifest()
     source = manifest.repositories[source_id]
     baseline = next(record for record in source["files"] if "/baselines/" in "/" + record["path"])
     generator = next(record for record in source["files"] if record["path"] == "scripts/generate_guidance.py")
-    with TrustedDirectory(directory, private=True, owner_uid=0) as inputs:
+    with TrustedDirectory(directory, private=True, owner_uid=owner_uid) as inputs:
         identity = json.loads(inputs.read("generator-identity.json"))
         independent = json.loads(inputs.read("independent-identity.json"))
         inventory = json.loads(inputs.read("inventory.json"))

@@ -709,6 +709,23 @@ class ReleasePinTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         mscp_interpreter.read_bundle(pin, self.offline)
 
+    def test_mscp_machine_and_ordinary_scope_retain_inventory_without_claiming_user_checks(self):
+        import mscp_provider
+        from artifacts import TrustedDirectory
+
+        host = {"id": "fixture", "family": "macos", "release": "26", "architecture": "arm64", "role": "workstation"}
+        content = {"source_id": "mscp-26", "source_release": "tahoe_rev3", "sha256": "a" * 64}
+        candidate = {"profile": "cis-level1", "native_content": content}
+        fixture = {"content": content, "inputs": self.offline, "inventory": ["machine-rule", "user-rule"],
+                   "generated": ["machine-rule", "user-rule"], "upstream_sha256": "b" * 64}
+        for target in (None, "fixture-user"):
+            with self.subTest(target=target), TrustedDirectory(self.destination, private=True) as parent:
+                with parent.create_run("machine" if target is None else "ordinary") as directory,                         patch.object(mscp_provider, "prepared", return_value=fixture), patch.object(mscp_provider.os, "geteuid", return_value=0 if target is None else 501),                         patch.object(mscp_provider, "audit", side_effect=AssertionError("unqualified scope cannot execute the native scanner")):
+                    provider = mscp_provider.collect(host, candidate, directory, self.offline, target)
+                    self.assertEqual("unavailable", provider["coverage"])
+                    self.assertEqual(["machine-rule", "user-rule"], [rule["id"] for rule in provider["checks"]])
+                    self.assertTrue(all(rule["assessment"] == "not_checked" and rule["remediation"] == "manual" for rule in provider["checks"]))
+
     def test_mscp_wheel_lock_verifies_exact_version_and_bytes_before_offline_staging(self):
         import mscp_python
         from artifacts import TrustedDirectory

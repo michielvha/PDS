@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import lynis_audit
 import macos_management
+import mscp_provider
 import native_controls
 import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
@@ -86,7 +87,8 @@ def collect_openscap(host, candidate, directory, content_directory, require_nati
 
 
 def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools, *, revision, lynis_directory=None,
-          openscap_directory=None, ssh_scope=None, lock_owner=0, binding_directory=None, require_native_selection=False):
+          openscap_directory=None, ssh_scope=None, lock_owner=0, binding_directory=None, require_native_selection=False,
+          target_user=None):
     """Run machine-scope assessment with explicitly provisioned dependencies.
 
     This coordinator is internal until the supported provider and principal
@@ -120,6 +122,11 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
             resolved = filter_result(tools, payload, filter_name="resolve-policy.jq")
             native.write_new("resolved-policy.json", encoded(resolved))
             scope = {"kind": "machine", "principal": None, "privilege": "elevated" if os.geteuid() == 0 else "unprivileged"}
+            if target_user is not None:
+                if host["family"] != "macos" or not any(reference["id"] == "mscp" for reference in resolved["policy"]["providers"]):
+                    raise UnsupportedProvider("The selected target principal requires its native mSCP assessment adapter")
+                scope = mscp_provider.principal_scope(target_user)
+                owners = None
             providers = []
             for reference in resolved["policy"]["providers"]:
                 provider_id = reference["id"]
@@ -131,9 +138,14 @@ def audit(policy_path, exceptions_path, role, host_id, output, lock_path, tools,
                     elif provider_id == "openscap" and openscap_directory is not None:
                         candidate = next(item for item in candidates if item["id"] == provider_id)
                         result = collect_openscap(host, candidate, directory, openscap_directory, require_native_selection)
+                    elif provider_id == "mscp":
+                        candidate = next(item for item in candidates if item["id"] == provider_id)
+                        result = mscp_provider.collect(host, candidate, directory, tools, target_user)
                     else:
                         raise UnsupportedProvider("The requested assessment provider lacks a qualified local adapter or provisioned dependency")
                     providers.append(result)
+            if target_user is not None and mscp_provider.principal_scope(target_user) != scope:
+                raise ValueError("The selected native Apple principal changed during assessment")
             if binding is not None:
                 if current_host_binding(binding_directory) != binding:
                     raise ValueError("The native administrative host binding changed during assessment")

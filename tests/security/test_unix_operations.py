@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import pwd
 import subprocess
 import sys
 import tempfile
@@ -53,7 +54,8 @@ class UnixOperationTests(unittest.TestCase):
         audit = self.command("audit", "--policy", self.policy, "--output", self.output, "--host-id", "fixture", "--json")
         self.assertEqual(("invalid", 2), (audit["status"], audit["exit_code"]))
         target = self.command("audit", "--policy", self.policy, "--output", self.output, "--target-user", "fixture", "--json")
-        self.assertEqual(("unsupported", 2), (target["status"], target["exit_code"]))
+        expected = "invalid" if platform.system() == "Darwin" else "unsupported"
+        self.assertEqual((expected, 2), (target["status"], target["exit_code"]))
         self.assertEqual([], list(self.output.iterdir()))
 
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_COMMAND") == "1" and os.geteuid() == 0, "requires a disposable elevated Unix runner")
@@ -134,6 +136,54 @@ class UnixOperationTests(unittest.TestCase):
         self.assertTrue(required)
         expected = {"satisfied": 0, "unsatisfied": 1, "incomplete": 3}
         self.assertEqual(expected[report["policy_outcome"]], audit["exit_code"])
+
+    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_MSCP_PUBLIC") == "1" and os.geteuid() == 0, "requires a disposable native Apple runner and prepared offline mSCP content")
+    def test_native_mscp_builtin_requires_explicit_principal_and_retains_all_rules(self):
+        from host_identity import current_host_binding
+        from host_store import host_store_paths
+        from native_controls import collect
+        from profile_discovery import discover_profiles, local_host
+        from reports import load_bound_report
+
+        host = local_host("workstation", "mscp-public-fixture")
+        self.assertEqual("macos", host["family"])
+        profile = discover_profiles(host)[0]
+        content = next(candidate["native_content"] for candidate in profile["providers"] if candidate["id"] == "mscp")
+        tools = Path(os.environ["PDS_SECURITY_TOOL_DIRECTORY"])
+        offline = Path(os.environ["PDS_SECURITY_NATIVE_COMMAND_OFFLINE"])
+        principal = os.environ["PDS_SECURITY_NATIVE_STORE_USER"]
+        before = collect()["native"]
+        setup = self.command("setup", "--profile", profile["id"], "--offline", offline, "--json")
+        self.assertEqual(("success", 0), (setup["status"], setup["exit_code"]), setup)
+        self.assertEqual(["lynis", "mscp", "pds"], setup["data"]["providers"])
+        repeat = self.command("setup", "--profile", profile["id"], "--offline", offline, "--json")
+        self.assertEqual("success", repeat["status"], repeat)
+        binding = current_host_binding(host_store_paths()["transactions"])
+        machine = self.command("audit", "--profile", profile["id"], "--output", self.output, "--host-id", host["id"], "--json")
+        self.assertEqual(("engine_error", 3), (machine["status"], machine["exit_code"]), machine)
+        machine_report = load_bound_report(self.output / machine["artifact"], tools, binding)
+        machine_checks = [rule for rule in machine_report["checks"] if rule["provider"] == "mscp"]
+        self.assertEqual(content["inventory_count"], len(machine_checks))
+        self.assertTrue(all(rule["required"] and rule["assessment"] == "not_checked" for rule in machine_checks))
+        self.assertEqual("machine", machine_report["scope"]["kind"])
+        explicit = self.command("audit", "--profile", profile["id"], "--output", self.output, "--host-id", host["id"], "--target-user", principal, "--json")
+        self.assertIn(explicit["status"], ("unsatisfied", "engine_error"), explicit)
+        user_path = self.output / explicit["artifact"]
+        user_report = load_bound_report(user_path, tools, binding)
+        self.assertEqual("user", user_report["scope"]["kind"])
+        self.assertEqual("elevated", user_report["scope"]["privilege"])
+        self.assertEqual(str(pwd.getpwnam(principal).pw_uid), user_report["scope"]["principal"]["id"])
+        user_checks = [rule for rule in user_report["checks"] if rule["provider"] == "mscp"]
+        self.assertEqual({rule["id"] for rule in machine_checks}, {rule["id"] for rule in user_checks})
+        normalized = json.loads((user_path.parent / "native/mscp/native/normalized.json").read_bytes())
+        self.assertEqual(0, normalized["exit_code"])
+        self.assertEqual(97 if host["release"] == "26" else 96, normalized["generated_check_count"])
+        self.assertEqual(normalized["generated_check_count"], sum(rule["native_result"] is not None for rule in normalized["rules"]))
+        self.assertIn("principal_or_managed_scope_unqualified", normalized["errors"])
+        self.assertTrue(all(rule["remediation"] != "automated" for rule in user_checks))
+        refusal = self.command("plan", "--report", user_path, "--output", self.root / "unqualified-plan.json", "--json")
+        self.assertNotEqual(0, refusal["exit_code"])
+        self.assertEqual(before, collect()["native"])
 
     def verify_approved_action(self, host, control, catalogue, tools, binding):
         from reports import checked_digest, load_bound_report

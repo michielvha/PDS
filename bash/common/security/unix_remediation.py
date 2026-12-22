@@ -10,6 +10,7 @@ from pathlib import Path
 
 import apt_packages
 import lynis_bundle
+import mscp_provider
 import scap_runtime
 from artifacts import TrustedDirectory
 from dependencies import load_release_manifest
@@ -56,6 +57,11 @@ def verify_provider_tools(host, resolved, report, tools):
             if scanner.version != observed["version"]:
                 raise Conflict("The local OpenSCAP executable version changed")
             scap_runtime.inspect_runtime(pins, tools / "scap-content", [candidate["native_content"]])
+        elif provider_id == "mscp":
+            prepared = mscp_provider.prepared(host, tools)
+            content = prepared["content"]
+            if observed["version"] != content["source_release"] or observed["content_digest"] != content["sha256"]:
+                raise Conflict("The local verified mSCP source differs from the assessed release")
         else:
             raise Conflict("The assessed provider is unavailable for approved local mutation")
 

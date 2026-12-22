@@ -3,9 +3,12 @@
 import argparse
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
+
+import mscp_provider
 from pathlib import Path
 
 from artifacts import OperationBusy
@@ -100,7 +103,7 @@ def execute_setup(options):
 
 
 def execute_audit(options):
-    if options.target_user:
+    if options.target_user and platform.system() != "Darwin":
         return result("audit", "unsupported", "The selected target-principal scope requires its qualified native adapter.")
     profile = None
     try:
@@ -111,6 +114,8 @@ def execute_audit(options):
             host = selected_host(options.policy, host_id)
         if options.exceptions:
             read_json(options.exceptions)
+        if options.target_user:
+            mscp_provider.principal_scope(options.target_user)
     except (UnsupportedHost, UnsupportedProvider):
         return result("audit", "unsupported", "The selected built-in profile is not qualified for this host.")
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
@@ -122,7 +127,7 @@ def execute_audit(options):
         report_path = assess(policy_path, options.exceptions or DATA / "empty-exceptions.json", host["role"], host_id,
                              options.output, paths["lock"], tools, revision=runtime_revision(), lynis_directory=tools,
                              openscap_directory=tools / "scap-content", binding_directory=paths["transactions"] if os.geteuid() == 0 else None,
-                             require_native_selection=profile is not None)
+                             require_native_selection=profile is not None, target_user=options.target_user)
         report = load(report_path, tools)
         status = {"satisfied": "success", "unsatisfied": "unsatisfied", "incomplete": "engine_error"}[report["policy_outcome"]]
         artifact = f"{report_path.parent.name}/{report_path.name}"

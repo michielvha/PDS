@@ -8,6 +8,7 @@ from pathlib import Path
 
 import apt_packages
 import lynis_bundle
+import mscp_provider
 import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
 from dependencies import MAX_ASSET_BYTES, load_release_manifest, stage_platform_jq, stage_release_asset
@@ -106,7 +107,7 @@ def setup(policy_path, host, offline=None, *, profile=None):
             payload = policy_payload(policy_path, host, DATA / "empty-exceptions.json", timestamp().split("T")[0])
             resolved = filter_result(tools.path, payload, filter_name="resolve-policy.jq")
             selected = {provider["id"] for provider in resolved["policy"]["providers"]}
-        if selected - {"pds", "lynis", "openscap"}:
+        if selected - {"pds", "lynis", "openscap", "mscp"}:
             raise UnsupportedProvider("The selected policy contains a provider without a qualified setup adapter")
         for candidate in candidates:
             if candidate["id"] not in selected:
@@ -116,6 +117,8 @@ def setup(policy_path, host, offline=None, *, profile=None):
                 lynis_bundle.qualify_version(tools.path)
             elif candidate["id"] == "openscap":
                 prepare_openscap(host, candidate, tools, offline)
+            elif candidate["id"] == "mscp":
+                mscp_provider.prepare(host, tools, offline)
         if profile is not None:
             with ensure_directory(tools, "profiles", 0o700) as policies:
                 generated = materialized_path(host, profile, tools.path, directory=policies)
