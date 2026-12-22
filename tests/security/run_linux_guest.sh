@@ -53,7 +53,18 @@ cd /var/lib/pds-security-ci/source
 if [[ -f /mnt/pds-security-ci/prepare-openscap && ! -f /var/lib/pds-security-ci/scap-ready ]]; then
     install -d -m 700 /var/lib/pds-security-ci/tools
     export PDS_SECURITY_TOOL_DIRECTORY=/var/lib/pds-security-ci/tools
-    if [[ "$ID" == debian ]]; then apt-get update -qq; fi
+    if [[ "$ID" == debian || "$ID" == ubuntu ]]; then
+        apt-get update -qq
+    else
+        if [[ ! -x /usr/bin/gpg ]]; then
+            /usr/bin/dnf install -y --setopt=gpgcheck=1 --setopt=localpkg_gpgcheck=1 gnupg2
+        fi
+        if [[ "$ID" == rocky && ! -x /usr/bin/cpio ]]; then
+            /usr/bin/dnf install -y --setopt=gpgcheck=1 --setopt=localpkg_gpgcheck=1 cpio
+        fi
+        install -d -m 700 /var/lib/pds-security-ci/rpm-source-proof
+        /usr/bin/python3 -E -s -B bash/common/security/rpm_packages.py /var/lib/pds-security-ci/rpm-source-proof
+    fi
     source bash/common/security/profiles.sh
     pds_security setup --profile "linux-$ID-$actual_release-amd64-server" --json
     touch /var/lib/pds-security-ci/scap-ready
@@ -80,6 +91,9 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
     if [[ -f /var/lib/pds-security-ci/scap-ready ]]; then
         PDS_SECURITY_NATIVE_BUILTIN=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
         printf 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent\n'
+    elif [[ "$ID" == arch ]]; then
+        PDS_SECURITY_NATIVE_ARCH=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v
+        printf 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles\n'
     fi
 fi
 /usr/bin/python3 -E -s -B tests/security/native_reboot_fixture.py

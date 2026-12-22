@@ -29,9 +29,11 @@ def select_profile(profile_id, host_id):
     oracle = (linux and host["distribution"] == "ol" and host["release"] == "9"
               and host["architecture"] in ("amd64", "arm64") and host["role"] == "server")
     rocky = (linux and host["distribution"] == "rocky" and host["release"] == "9" and host["architecture"] == "amd64" and host["role"] == "server")
+    arch = (linux and host["distribution"] == "arch" and host["release"] == "rolling" and host["architecture"] == "amd64"
+            and host["role"] in ("workstation", "server"))
     apple = (host["family"] == "macos" and host["role"] == "workstation"
              and (host["release"], host["architecture"]) in (("26", "arm64"), ("26", "x64"), ("27", "arm64")))
-    if not (apt or fedora or oracle or rocky or apple):
+    if not (apt or fedora or oracle or rocky or arch or apple):
         raise UnsupportedProvider("The built-in profile requires qualified native source selection evidence")
     return host, candidate
 

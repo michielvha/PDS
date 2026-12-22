@@ -128,7 +128,28 @@ def verified_signature(output, fingerprints):
         raise ValueError("RPM has no unambiguous verified publisher signature")
     if re.search(r"(?i)\b(?:NOKEY|NOT OK|NOTTRUSTED|BAD)\b", output):
         raise ValueError("RPM signature or digest verification reported a failure")
-    return next(fingerprint for fingerprint in fingerprints if fingerprint.endswith(matches[0].lower()))
+    identifier = matches[0].lower()
+    return next(fingerprint for fingerprint in fingerprints if fingerprint.endswith(identifier)), identifier
+
+
+def verify_installed_keyring(path, source, directory, gpg):
+    """Use the native read-only keyring only when the exact signer is proven."""
+    command = ["/usr/bin/rpmkeys", "--checksig", "--verbose", path]
+    output = native_command(command)
+    signer, identifier = verified_signature(output, source["fingerprints"])
+    if len(identifier) == 40:
+        return signer
+    # RPM 4 reports only a key ID. Qualify every installed matching public key
+    # before accepting that shorter identity, then repeat native verification.
+    raw = native_command(["/usr/bin/rpm", "-q", "--qf", "%{DESCRIPTION}\n", "gpg-pubkey-" + identifier[-8:]])
+    if not raw.strip() or len(raw.encode()) > 1024 * 1024:
+        raise ValueError("The installed RPM publisher key could not be independently identified")
+    filename = "installed-" + Path(path).name + ".key"
+    directory.write_new(filename, raw.encode())
+    listed = native_command(["/usr/bin/gpg", "--batch", "--no-options", "--homedir", str(gpg.path), "--with-colons", "--show-keys", str(directory.path / filename)])
+    if primary_fingerprints(listed) != {signer} or verified_signature(native_command(command), source["fingerprints"]) != (signer, identifier):
+        raise ValueError("The installed RPM key ID does not uniquely bind the pinned publisher key")
+    return signer
 
 
 def qualify(source, pins, destination, offline=None):
@@ -154,18 +175,29 @@ def qualify(source, pins, destination, offline=None):
             if primary_fingerprints(listed) != set(source["fingerprints"]):
                 raise ValueError("RPM publisher key fingerprints differ from the independently pinned set")
             db_options = ["--dbpath", str(database.path)]
-            native_command(["/usr/bin/rpm", *db_options, "--initdb"])
-            native_command(["/usr/bin/rpmkeys", *db_options, "--import", key_path])
+            try:
+                native_command(["/usr/bin/rpm", *db_options, "--initdb"])
+                native_command(["/usr/bin/rpmkeys", *db_options, "--import", key_path])
+            except ValueError as error:
+                # A native enforcing distribution can deny creating a private RPM
+                # transaction database. Preserve OS policy and require the exact
+                # independently verified publisher key in the installed keyring.
+                if "Permission denied" not in str(error):
+                    raise
+                db_options = []
             for pin, _ in packages:
                 path = str(directory.path / pin.filename)
                 directory.verify()
-                output = native_command(["/usr/bin/rpmkeys", *db_options, "--checksig", "--verbose", path])
-                signer = verified_signature(output, source["fingerprints"])
+                if db_options:
+                    output = native_command(["/usr/bin/rpmkeys", *db_options, "--checksig", "--verbose", path])
+                    signer, _ = verified_signature(output, source["fingerprints"])
+                else:
+                    signer = verify_installed_keyring(path, source, directory, gpg)
                 identity = native_command(["/usr/bin/rpm", *db_options, "-qp", "--qf", "%{NAME}\t%{EPOCHNUM}\t%{VERSION}-%{RELEASE}\t%{ARCH}", path])
                 if identity != f"{pin.name}\t{pin.epoch}\t{pin.version}\t{pin.architecture}":
                     raise ValueError("RPM header differs from the pinned package identity")
                 checked_bytes(directory.read(pin.filename, max_bytes=MAX_ASSET_BYTES), pin.sha256, MAX_ASSET_BYTES, pin.size)
-                identities.append({"filename": pin.filename, "sha256": pin.sha256, "signature_fingerprint": signer,
+                identities.append({"filename": pin.filename, "sha256": pin.sha256, "signature_fingerprint": signer, "keyring": "private" if db_options else "installed-verified",
                                    "epoch": pin.epoch, "version": pin.version, "architecture": pin.architecture,
                                    "executable_sha256": pin.executable_sha256})
             database.verify()

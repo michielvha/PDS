@@ -1,0 +1,14 @@
+[Unit]
+Description=PDS isolated native CI fixture
+After=cloud-final.service
+OnFailure=pds-security-ci-failed.service
+
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=15min
+ExecStart=/bin/bash -euc 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; tar -xOf /mnt/source.tar tests/security/run_linux_guest.sh > /run/pds-security-ci-guest.sh; umount /mnt; /bin/bash /run/pds-security-ci-guest.sh'
+
+[Install]
+WantedBy=multi-user.target

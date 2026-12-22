@@ -477,6 +477,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - distribution: ubuntu
+            release: '22.04'
+            image: https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img
+            algorithm: sha256
+            checksum: 3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143
+            firmware: bios
+            resize: 8G
+          - distribution: ubuntu
+            release: '24.04'
+            image: https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
+            algorithm: sha256
+            checksum: ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
+            firmware: bios
+            resize: 8G
           - distribution: debian
             release: '12'
             image: https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2
@@ -545,6 +559,7 @@ jobs:
             sha512) printf '%s  %s\n' "$IMAGE_CHECKSUM" "$fixture/base.qcow2" | sha512sum --check --strict ;;
             *) exit 1 ;;
           esac
+          test "$(qemu-img info --output=json "$fixture/base.qcow2" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" = qcow2
           qemu-img create -f qcow2 -F qcow2 -b "$fixture/base.qcow2" "$fixture/guest.qcow2"
           if [[ -n "$IMAGE_RESIZE" ]]; then qemu-img resize "$fixture/guest.qcow2" "$IMAGE_RESIZE"; fi
           if [[ "$IMAGE_FIRMWARE" == uefi ]]; then cp /usr/share/OVMF/OVMF_VARS_4M.fd "$fixture/uefi-vars.fd"; fi
@@ -557,47 +572,37 @@ jobs:
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
           printf '%s\n' "$EXPECTED_DISTRIBUTION" > "$fixture/payload/distribution"
           if [[ "$EXPECTED_DISTRIBUTION" != arch ]]; then touch "$fixture/payload/prepare-openscap"; fi
-          genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
-          cat > "$fixture/user-data" <<'CLOUD'
+          if [[ "$EXPECTED_DISTRIBUTION" == arch ]]; then
+            sed 's/^After=cloud-final.service$/After=cloud-config.service/' tests/security/pds-security-ci.service > "$fixture/payload/pds-security-ci.service"
+            install -m 0644 tests/security/pds-security-ci-failed.service "$fixture/payload/pds-security-ci-failed.service"
+            cat > "$fixture/user-data" <<'ARCH_BOOT'
+          #cloud-config
+          users: []
+          ssh_pwauth: false
+          disable_root: true
+          bootcmd:
+            - [bash, -euc, 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; install -m 0644 /mnt/pds-security-ci.service /mnt/pds-security-ci-failed.service /etc/systemd/system/; umount /mnt; systemctl daemon-reload; systemctl enable pds-security-ci.service; systemctl start --no-block pds-security-ci.service']
+          ARCH_BOOT
+          else
+            cat > "$fixture/user-data" <<'CLOUD'
           #cloud-config
           users: []
           ssh_pwauth: false
           disable_root: true
           write_files:
-            - path: /etc/systemd/system/pds-security-ci.service
-              permissions: '0644'
-              content: |
-                [Unit]
-                Description=PDS isolated native CI fixture
-                After=cloud-final.service
-                OnFailure=pds-security-ci-failed.service
-                [Service]
-                Type=oneshot
-                StandardOutput=journal+console
-                StandardError=journal+console
-                TimeoutStartSec=15min
-                ExecStart=/bin/bash -euc 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; tar -xOf /mnt/source.tar tests/security/run_linux_guest.sh > /run/pds-security-ci-guest.sh; umount /mnt; /bin/bash /run/pds-security-ci-guest.sh'
-                [Install]
-                WantedBy=multi-user.target
-            - path: /etc/systemd/system/pds-security-ci-failed.service
-              permissions: '0644'
-              content: |
-                [Unit]
-                Description=Stop the failed disposable PDS CI guest
-                [Service]
-                Type=oneshot
-                ExecStart=/bin/systemctl --no-block poweroff
+          CLOUD
+            for unit in pds-security-ci.service pds-security-ci-failed.service; do
+              printf '  - path: /etc/systemd/system/%s\n    permissions: "0644"\n    content: |\n' "$unit" >> "$fixture/user-data"
+              sed 's/^/      /' "tests/security/$unit" >> "$fixture/user-data"
+            done
+            cat >> "$fixture/user-data" <<'CLOUD_FINAL'
           runcmd:
             - [systemctl, daemon-reload]
             - [systemctl, enable, pds-security-ci.service]
             - [systemctl, start, --no-block, pds-security-ci.service]
-          CLOUD
-          if [[ "$EXPECTED_DISTRIBUTION" == arch ]]; then
-            cat >> "$fixture/user-data" <<'ARCH_BOOT'
-          bootcmd:
-            - [systemctl, start, --no-block, cloud-final.service]
-          ARCH_BOOT
+          CLOUD_FINAL
           fi
+          genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
           printf 'instance-id: pds-linux-security-ci\nlocal-hostname: pds-linux-ci\n' > "$fixture/meta-data"
           if [[ "$EXPECTED_DISTRIBUTION" == arch ]]; then
             printf 'version: 2\nethernets: {}\n' > "$fixture/network-config"
@@ -659,8 +664,10 @@ jobs:
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture'
           if [[ '${{ matrix.distribution }}' != arch ]]; then
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent'
+          else
+            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles'
           fi
-          if [[ '${{ matrix.distribution }}' == debian || '${{ matrix.distribution }}' == fedora || '${{ matrix.distribution }}' == rocky ]]; then
+          if [[ '${{ matrix.distribution }}' == ubuntu || '${{ matrix.distribution }}' == debian || '${{ matrix.distribution }}' == fedora || '${{ matrix.distribution }}' == rocky || '${{ matrix.distribution }}' == ol ]]; then
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback'
           fi
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: prepared for independently restarted guest'

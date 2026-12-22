@@ -174,6 +174,35 @@ class UnixOperationTests(unittest.TestCase):
         expected = {"satisfied": 0, "unsatisfied": 1, "incomplete": 3}
         self.assertEqual(expected[report["policy_outcome"]], audit["exit_code"])
 
+    @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_ARCH") == "1" and os.geteuid() == 0, "requires a disposable native Arch runner")
+    def test_generic_arch_profile_retains_native_and_advisory_inventories(self):
+        from host_identity import current_host_binding
+        from host_store import host_store_paths
+        from native_controls import collect
+        from profile_discovery import discover_profiles, local_host
+        from reports import load_bound_report
+
+        tools = Path(os.environ["PDS_SECURITY_TOOL_DIRECTORY"])
+        offline = Path(os.environ["PDS_SECURITY_NATIVE_COMMAND_OFFLINE"])
+        binding = current_host_binding(host_store_paths()["transactions"])
+        before = collect()["native"]
+        for role in ("server", "workstation"):
+            host = local_host(role, "arch-builtin-fixture")
+            profile = next(candidate for candidate in discover_profiles(host) if candidate["role"] == role)
+            setup = self.command("setup", "--profile", profile["id"], "--offline", offline, "--json")
+            self.assertEqual(("success", 0), (setup["status"], setup["exit_code"]), setup)
+            self.assertEqual(["lynis", "pds"], setup["data"]["providers"])
+            audit = self.command("audit", "--profile", profile["id"], "--output", self.output, "--host-id", host["id"], "--json")
+            self.assertIsNotNone(audit["artifact"], audit)
+            report = load_bound_report(self.output / audit["artifact"], tools, binding)
+            self.assertEqual(host, report["host"])
+            self.assertEqual({"pds", "lynis"}, {provider["id"] for provider in report["providers"]})
+            self.assertEqual(462, len([check for check in report["checks"] if check["provider"] == "lynis"]))
+            self.assertEqual({"linux.aslr", "linux.protected-hardlinks", "linux.protected-symlinks"},
+                             {check["id"] for check in report["checks"] if check["required"]})
+            self.assertEqual({"satisfied": 0, "unsatisfied": 1, "incomplete": 3}[report["policy_outcome"]], audit["exit_code"])
+        self.assertEqual(before, collect()["native"])
+
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_MSCP_PUBLIC") == "1" and os.geteuid() == 0, "requires a disposable native Apple runner and prepared offline mSCP content")
     def test_native_mscp_builtin_requires_explicit_principal_and_retains_all_rules(self):
         from host_identity import current_host_binding

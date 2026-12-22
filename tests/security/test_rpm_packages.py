@@ -2,16 +2,18 @@
 
 import sys
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bash/common/security"))
 
+from artifacts import TrustedDirectory
 import scap_runtime
 import unix_setup
 from profile_discovery import linux_release
-from rpm_packages import checked_bytes, load_pins, primary_fingerprints, verified_signature
+from rpm_packages import checked_bytes, load_pins, primary_fingerprints, verified_signature, verify_installed_keyring
 
 
 class RpmPackageTests(unittest.TestCase):
@@ -62,14 +64,28 @@ class RpmPackageTests(unittest.TestCase):
         key = "c6e7f081cf80e13146676e88829b606631645531"
         modern = f"Header OpenPGP V4 RSA/SHA256 signature, key fingerprint: {key}: OK\nHeader SHA256 digest: OK\nPayload SHA256 digest: OK"
         legacy = "Header V4 RSA/SHA256 Signature, key ID 31645531: OK\nHeader SHA256 digest: OK\nPayload SHA256 digest: OK"
-        self.assertEqual(key, verified_signature(modern, [key]))
-        self.assertEqual(key, verified_signature(legacy, [key]))
+        self.assertEqual((key, key), verified_signature(modern, [key]))
+        self.assertEqual((key, key[-8:]), verified_signature(legacy, [key]))
         with self.assertRaises(ValueError):
             verified_signature(legacy, ["f" * 32 + key[-8:], key])
         with self.assertRaises(ValueError):
             verified_signature(modern.replace(": OK", ": NOKEY", 1), [key])
         with self.assertRaises(ValueError):
             verified_signature(modern + "\nPayload digest: BAD", [key])
+
+    def test_installed_short_key_id_requires_independent_unambiguous_key_inventory(self):
+        signer = "3e6d826d3fbab389c2f38e34bc4d06a08d8b756f"
+        native = "Header V4 RSA/SHA256 Signature, key ID 8d8b756f: OK"
+        exact = f"pub:::::::::\nfpr:::::::::{signer}:"
+        duplicate = exact + "\npub:::::::::\nfpr:::::::::" + "a" * 32 + signer[-8:] + ":"
+        source = {"fingerprints": [signer]}
+        with tempfile.TemporaryDirectory() as name, TrustedDirectory(name, private=True) as directory:
+            with directory.create_run("gpg") as gpg:
+                with patch("rpm_packages.native_command", side_effect=[native, "public key bytes", exact, native]):
+                    self.assertEqual(signer, verify_installed_keyring("fixture.rpm", source, directory, gpg))
+                with patch("rpm_packages.native_command", side_effect=[native, "ambiguous public key bytes", duplicate]):
+                    with self.assertRaisesRegex(ValueError, "uniquely bind"):
+                        verify_installed_keyring("other.rpm", source, directory, gpg)
 
     def test_primary_key_inventory_excludes_subkey_fingerprints(self):
         output = "pub:::::::::\nfpr:::::::::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:\nsub:::::::::\nfpr:::::::::BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB:"

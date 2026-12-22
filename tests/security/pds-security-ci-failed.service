@@ -1,0 +1,6 @@
+[Unit]
+Description=Stop the failed disposable PDS CI guest
+
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl --no-block poweroff

@@ -62,7 +62,7 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertFalse(any(step.get("uses", "").startswith("actions/checkout@") for step in vm_probe["steps"]))
         guests = workflow["jobs"]["linux-native-guest"]
         cases = guests["strategy"]["matrix"]["include"]
-        self.assertEqual({("debian", "12"), ("debian", "13"), ("fedora", "43"), ("rocky", "9"), ("ol", "9"), ("arch", "rolling")},
+        self.assertEqual({("ubuntu", "22.04"), ("ubuntu", "24.04"), ("debian", "12"), ("debian", "13"), ("fedora", "43"), ("rocky", "9"), ("ol", "9"), ("arch", "rolling")},
                          {(case["distribution"], case["release"]) for case in cases})
         for case in cases:
             self.assertIn(case["algorithm"], {"sha256", "sha512"})
@@ -72,6 +72,13 @@ class SecurityWorkflowTests(unittest.TestCase):
         boot = next(step for step in guests["steps"] if step.get("name", "").startswith("Boot the exact isolated guest"))
         self.assertIn("-nic none", boot["run"])
         self.assertIn("readonly=on", boot["run"])
+        self.assertIn('boot_guest "$fixture/provision-boot.log" provision', boot["run"])
+        self.assertIn('boot_guest "$fixture/first-boot.log"', boot["run"])
+        provision = next(step for step in guests["steps"] if step.get("name", "").startswith("Provision isolated guest"))
+        self.assertIn("bootcmd:", provision["run"])
+        self.assertIn("/mnt/pds-security-ci.service", provision["run"])
+        unit = workflow_path.parents[2] / "tests/security/pds-security-ci.service"
+        self.assertIn("OnFailure=pds-security-ci-failed.service", unit.read_text(encoding="utf-8"))
         for name, job in workflow["jobs"].items():
             self.assertIn("timeout-minutes", job)
             if name == "linux-vm-capability":
