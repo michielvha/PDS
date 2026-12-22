@@ -157,9 +157,18 @@ jobs:
         env:
           UBUNTU_VERSION: ${{ matrix.ubuntu-version }}
         run: |
-          docker run --rm -v "$PWD/packages:/packages" "ubuntu:$UBUNTU_VERSION" /bin/bash -c "
-            apt-get update &&
-            apt-get install -y /packages/*.deb &&
-            pds doctor &&
-            pds info
-          "
+          docker run --rm -i -v "$PWD/packages:/packages" "ubuntu:$UBUNTU_VERSION" /bin/bash -s <<'INSTALL_TESTS'
+          set -euo pipefail
+          apt-get update
+          apt-get install -y /packages/*.deb
+          pds doctor
+          pds info
+          test ! -e /var/lib/pds-security
+          pds security profiles --json | /usr/bin/python3 -c 'import json, sys; result = json.load(sys.stdin); assert result["schema_version"] == 1 and result["operation"] == "profiles" and result["exit_code"] == 0 and result["data"]["profiles"]'
+          runuser -u nobody -- pds security profiles --json | /usr/bin/python3 -c 'import json, sys; result = json.load(sys.stdin); assert result["schema_version"] == 1 and result["status"] == "success" and result["data"]["profiles"]'
+          status=0
+          pds security diff --before invalid --after invalid --json > /tmp/pds-invalid-diff.json || status=$?
+          test "$status" -eq 2
+          /usr/bin/python3 -c 'import json, sys; result = json.load(sys.stdin); assert (result["status"], result["exit_code"]) == ("invalid", 2)' < /tmp/pds-invalid-diff.json
+          test ! -e /var/lib/pds-security
+          INSTALL_TESTS
