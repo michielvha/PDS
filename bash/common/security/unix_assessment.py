@@ -12,7 +12,6 @@ import mscp_provider
 import native_controls
 import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
-from apt_packages import load_pins
 from dependencies import load_release_manifest
 from host_identity import current_host_binding
 from profile_discovery import DATA, UnsupportedProvider, discover_profiles, local_host, policy_documents, policy_input
@@ -75,7 +74,7 @@ def collect_lynis(host, directory, tool_directory, execution_directory):
 
 
 def collect_openscap(host, candidate, directory, content_directory, require_native_selection=False):
-    pins = [pin for pin in load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
+    _, pins = scap_runtime.distribution_packages(host)
     scanner = scap_runtime.installed_scanner_pin(pins)
     content = candidate["native_content"]
     result = scap_runtime.audit_native_profile(pins, content_directory, content, directory.path)

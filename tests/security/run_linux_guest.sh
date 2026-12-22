@@ -12,11 +12,17 @@ install -d -m 700 /run/pds-security-ci /var/lib/pds-security-ci /mnt/pds-securit
 mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt/pds-security-ci
 trap 'umount /mnt/pds-security-ci' EXIT
 # The test medium is built from the pinned checkout and attached read-only by CI.
+expected_distribution="$(cat /mnt/pds-security-ci/distribution)"
 expected_release="$(cat /mnt/pds-security-ci/release)"
 # shellcheck disable=SC1091
 source /etc/os-release
-[[ "$ID" == debian && "$VERSION_ID" == "$expected_release" && "$(uname -m)" == x86_64 ]]
-printf 'PDS_NATIVE_CI: OS=%s release=%s kernel=%s architecture=%s\n' "$ID" "$VERSION_ID" "$(uname -r)" "$(uname -m)"
+actual_release="${VERSION_ID:-}"
+case "$ID" in
+    arch) actual_release=rolling ;;
+    ol|rocky) actual_release="${actual_release%%.*}" ;;
+esac
+[[ "$ID" == "$expected_distribution" && "$actual_release" == "$expected_release" && "$(uname -m)" == x86_64 ]]
+printf 'PDS_NATIVE_CI: OS=%s release=%s kernel=%s architecture=%s\n' "$ID" "$actual_release" "$(uname -r)" "$(uname -m)"
 touch /run/pds-security-ci/disposable
 export PDS_SECURITY_DISPOSABLE_GUEST=1
 if [[ ! -d /var/lib/pds-security-ci/source ]]; then

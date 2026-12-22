@@ -1,12 +1,15 @@
 """Exact RPM source identity and native signature parser tests."""
 
 import sys
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bash/common/security"))
 
+import scap_runtime
+import unix_setup
 from profile_discovery import linux_release
 from rpm_packages import checked_bytes, load_pins, primary_fingerprints, verified_signature
 
@@ -24,6 +27,21 @@ class RpmPackageTests(unittest.TestCase):
             self.assertEqual(64, len(source["key_sha256"]))
         with self.assertRaises(ValueError):
             load_pins("fedora", "43", "aarch64")
+
+    def test_public_scanner_selection_uses_native_architecture(self):
+        host = {"distribution": "ol", "release": "9", "architecture": "arm64"}
+        source, pins = scap_runtime.distribution_packages(host)
+        self.assertEqual("ol", source["distribution"])
+        self.assertTrue(all(pin.architecture == "aarch64" for pin in pins))
+        with patch("scap_runtime.native_command", side_effect=[f"{pin.name}\t{pin.epoch}\t{pin.version}\t{pin.architecture}" for pin in pins]):
+            self.assertEqual("openscap-scanner", scap_runtime.installed_scanner_pin(pins).name)
+        with patch("scap_runtime.native_command", return_value="divergent"):
+            with self.assertRaisesRegex(ValueError, "Installed package differs"):
+                scap_runtime.installed_scanner_pin(pins)
+        with patch("unix_setup.scap_runtime.installed_scanner_pin", side_effect=ValueError("divergent")), patch("unix_setup.os.geteuid", return_value=0), patch("unix_setup.subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="divergent", stderr="")), patch("unix_setup.rpm_packages.qualify") as qualification:
+            with self.assertRaisesRegex(ValueError, "installed RPM package differs"):
+                unix_setup.prepare_rpm_packages(source, pins, None, None)
+            qualification.assert_not_called()
 
     def test_invalid_key_or_package_digest_refused(self):
         with self.assertRaisesRegex(ValueError, "SHA-256"):

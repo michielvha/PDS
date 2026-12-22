@@ -60,10 +60,15 @@ class SecurityWorkflowTests(unittest.TestCase):
         vm_probe = workflow["jobs"]["linux-vm-capability"]
         self.assertEqual({"ubuntu-24.04", "ubuntu-24.04-arm"}, set(vm_probe["strategy"]["matrix"]["runner"]))
         self.assertFalse(any(step.get("uses", "").startswith("actions/checkout@") for step in vm_probe["steps"]))
-        guests = workflow["jobs"]["debian-native-guest"]
-        self.assertEqual({"12", "13"}, {case["release"] for case in guests["strategy"]["matrix"]["include"]})
-        for case in guests["strategy"]["matrix"]["include"]:
-            self.assertRegex(case["sha512"], r"^[a-f0-9]{128}$")
+        guests = workflow["jobs"]["linux-native-guest"]
+        cases = guests["strategy"]["matrix"]["include"]
+        self.assertEqual({("debian", "12"), ("debian", "13"), ("fedora", "43"), ("rocky", "9"), ("ol", "9"), ("arch", "rolling")},
+                         {(case["distribution"], case["release"]) for case in cases})
+        for case in cases:
+            self.assertIn(case["algorithm"], {"sha256", "sha512"})
+            width = 64 if case["algorithm"] == "sha256" else 128
+            self.assertRegex(case["checksum"], rf"^[a-f0-9]{{{width}}}$")
+            self.assertTrue(case["image"].startswith("https://"))
         boot = next(step for step in guests["steps"] if step.get("name", "").startswith("Boot the exact isolated guest"))
         self.assertIn("-nic none", boot["run"])
         self.assertIn("readonly=on", boot["run"])

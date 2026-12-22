@@ -20,6 +20,17 @@ from scap_content import MAX_DATASTREAM_BYTES, inspect_datastream, stage_datastr
 from scap_results import MAX_XCCDF_RESULT_BYTES, parse_results
 
 
+def distribution_packages(host):
+    """Resolve exact package pins for an already validated local target."""
+    distribution, release = host["distribution"], host["release"]
+    if distribution in ("fedora", "ol"):
+        architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(host["architecture"])
+        return load_rpm_pins(distribution, release, architecture)
+    if host["architecture"] != "amd64":
+        return None, []
+    return None, [pin for pin in load_pins() if (pin.distribution, pin.release) == (distribution, release)]
+
+
 def installed_scanner_pin(pins):
     scanner_pins = [pin for pin in pins if pin.name in ("libopenscap8", "openscap-scanner")]
     if len(scanner_pins) != 1 or not scanner_pins[0].executable_sha256:
@@ -148,12 +159,7 @@ def main():
         if platform.system() != "Linux":
             raise ValueError("Unsupported native scanner qualification target")
         host = local_host("server", "qualification")
-        if host["distribution"] in ("fedora", "ol"):
-            _, pins = load_rpm_pins(host["distribution"], host["release"], platform.machine())
-        elif platform.machine() == "x86_64":
-            pins = [pin for pin in load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
-        else:
-            raise ValueError("Unsupported native scanner architecture")
+        _, pins = distribution_packages(host)
         installed_scanner_pin(pins)
         profiles = discover_profiles(host)
         profile_by_role = {profile["role"]: provider["native_content"] for profile in profiles for provider in profile["providers"]

@@ -414,7 +414,11 @@ jobs:
               offline="$(mktemp -d)"
               /usr/bin/python3 -E -s -B /root/security/rpm_packages.py "$online"
               /usr/bin/python3 -E -s -B /root/security/rpm_packages.py "$offline" --offline "$online"
-              dnf install -y --setopt=install_weak_deps=False --setopt=localpkg_gpgcheck=1 "$offline"/*.rpm
+              source /root/security/profiles.sh
+              pds_security profiles --json
+              profile="linux-$EXPECTED_DISTRIBUTION-$EXPECTED_RELEASE-$EXPECTED_ARCHITECTURE-server"
+              pds_security setup --profile "$profile" --json
+              pds_security setup --profile "$profile" --offline "$offline" --json
               runtime="$(mktemp -d)"
               /usr/bin/python3 -E -s -B /root/security/scap_runtime.py "$runtime"
             '
@@ -449,20 +453,52 @@ jobs:
           print(json.dumps(result))
           PY
 
-  debian-native-guest:
-    name: Native Debian guest and reboot (${{ matrix.release }})
+  linux-native-guest:
+    name: Native Linux guest and reboot (${{ matrix.distribution }} ${{ matrix.release }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - release: '12'
-            codename: bookworm
-            sha512: f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033fff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9
-          - release: '13'
-            codename: trixie
-            sha512: 9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96
+          - distribution: debian
+            release: '12'
+            image: https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2
+            algorithm: sha512
+            checksum: f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033fff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9
+            firmware: bios
+            resize: 8G
+          - distribution: debian
+            release: '13'
+            image: https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2
+            algorithm: sha512
+            checksum: 9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96
+            firmware: bios
+            resize: 8G
+          - distribution: fedora
+            release: '43'
+            image: https://dl.fedoraproject.org/pub/fedora/linux/releases/43/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-43-1.6.x86_64.qcow2
+            algorithm: sha256
+            checksum: 846574c8a97cd2d8dc1f231062d73107cc85cbbbda56335e264a46e3a6c8ab2f
+            firmware: bios
+          - distribution: rocky
+            release: '9'
+            image: https://download.rockylinux.org/pub/rocky/9.9/images/x86_64/Rocky-9-GenericCloud-Base-9.9-20261112.0.x86_64.qcow2
+            algorithm: sha256
+            checksum: 4f88f4209de50813d8054ab97309e7169a580206a0c4ea04f375d36c4846d50e
+            firmware: bios
+          - distribution: ol
+            release: '9'
+            image: https://yum.oracle.com/templates/OracleLinux/OL9/u8/x86_64/OL9U8_x86_64-kvm-b293.qcow2
+            algorithm: sha256
+            checksum: b12103391327abee8090686759c0d62dac9a7af2bf0f45fdf6b0d085a0fbb52b
+            firmware: bios
+          - distribution: arch
+            release: rolling
+            image: https://fastly.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-cloudimg-20261215.640028.qcow2
+            algorithm: sha256
+            checksum: 3de1de012f79d1a1f7b06be245563f37074f02502361016419e3dcb35e64cb29
+            firmware: uefi
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -470,28 +506,36 @@ jobs:
       - name: Provision isolated guest fixture and check exact image identity
         shell: bash
         env:
+          EXPECTED_DISTRIBUTION: ${{ matrix.distribution }}
           EXPECTED_RELEASE: ${{ matrix.release }}
-          IMAGE_CODENAME: ${{ matrix.codename }}
-          IMAGE_SHA512: ${{ matrix.sha512 }}
+          IMAGE_URL: ${{ matrix.image }}
+          IMAGE_ALGORITHM: ${{ matrix.algorithm }}
+          IMAGE_CHECKSUM: ${{ matrix.checksum }}
+          IMAGE_RESIZE: ${{ matrix.resize }}
+          IMAGE_FIRMWARE: ${{ matrix.firmware }}
         run: |
           set -euo pipefail
           test "$(uname -m)" = x86_64
           test -c /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends acl cloud-image-utils genisoimage qemu-system-x86 qemu-utils
+          sudo apt-get install -y --no-install-recommends acl cloud-image-utils genisoimage ovmf qemu-system-x86 qemu-utils
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           qemu-system-x86_64 --version | head -n 1
-          fixture="$(mktemp -d "$RUNNER_TEMP/pds-debian-guest.XXXXXX")"
+          fixture="$(mktemp -d "$RUNNER_TEMP/pds-linux-guest.XXXXXX")"
           echo "PDS_NATIVE_GUEST_FIXTURE=$fixture" >> "$GITHUB_ENV"
-          version=20261217-2695
-          image="debian-$EXPECTED_RELEASE-generic-amd64-$version.qcow2"
-          base="https://cloud.debian.org/images/cloud/$IMAGE_CODENAME/$version"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 "$base/$image" -o "$fixture/base.qcow2"
-          printf '%s  %s\n' "$IMAGE_SHA512" "$fixture/base.qcow2" | sha512sum --check --strict
-          qemu-img create -f qcow2 -F qcow2 -b "$fixture/base.qcow2" "$fixture/guest.qcow2" 8G
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 "$IMAGE_URL" -o "$fixture/base.qcow2"
+          case "$IMAGE_ALGORITHM" in
+            sha256) printf '%s  %s\n' "$IMAGE_CHECKSUM" "$fixture/base.qcow2" | sha256sum --check --strict ;;
+            sha512) printf '%s  %s\n' "$IMAGE_CHECKSUM" "$fixture/base.qcow2" | sha512sum --check --strict ;;
+            *) exit 1 ;;
+          esac
+          qemu-img create -f qcow2 -F qcow2 -b "$fixture/base.qcow2" "$fixture/guest.qcow2"
+          if [[ -n "$IMAGE_RESIZE" ]]; then qemu-img resize "$fixture/guest.qcow2" "$IMAGE_RESIZE"; fi
+          if [[ "$IMAGE_FIRMWARE" == uefi ]]; then cp /usr/share/OVMF/OVMF_VARS_4M.fd "$fixture/uefi-vars.fd"; fi
           mkdir "$fixture/payload"
           git -c tar.umask=0022 archive HEAD bash/common/security tests/security > "$fixture/payload/source.tar"
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
+          printf '%s\n' "$EXPECTED_DISTRIBUTION" > "$fixture/payload/distribution"
           genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
           cat > "$fixture/user-data" <<'CLOUD'
           #cloud-config
@@ -511,7 +555,7 @@ jobs:
                 StandardOutput=journal+console
                 StandardError=journal+console
                 TimeoutStartSec=10min
-                ExecStart=/bin/bash -euc 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; tar -xOf /mnt/source.tar tests/security/run_debian_guest.sh > /run/pds-security-ci-guest.sh; umount /mnt; /bin/bash /run/pds-security-ci-guest.sh'
+                ExecStart=/bin/bash -euc 'mount -o ro,nosuid,nodev,noexec /dev/disk/by-label/PDS_TEST /mnt; tar -xOf /mnt/source.tar tests/security/run_linux_guest.sh > /run/pds-security-ci-guest.sh; umount /mnt; /bin/bash /run/pds-security-ci-guest.sh'
                 [Install]
                 WantedBy=multi-user.target
             - path: /etc/systemd/system/pds-security-ci-failed.service
@@ -527,7 +571,7 @@ jobs:
             - [systemctl, enable, pds-security-ci.service]
             - [systemctl, start, --no-block, pds-security-ci.service]
           CLOUD
-          printf 'instance-id: pds-debian-security-ci\nlocal-hostname: pds-debian-ci\n' > "$fixture/meta-data"
+          printf 'instance-id: pds-linux-security-ci\nlocal-hostname: pds-linux-ci\n' > "$fixture/meta-data"
           printf 'version: 2\nethernets: {}\n' > "$fixture/network-config"
           cloud-localds --network-config="$fixture/network-config" "$fixture/seed.img" "$fixture/user-data" "$fixture/meta-data"
       - name: Boot the exact isolated guest and independently verify persistence across reboot
@@ -535,6 +579,10 @@ jobs:
         run: |
           set -euo pipefail
           fixture="$PDS_NATIVE_GUEST_FIXTURE"
+          firmware=()
+          if [[ -f "$fixture/uefi-vars.fd" ]]; then
+            firmware=(-drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd" -drive "if=pflash,format=raw,file=$fixture/uefi-vars.fd")
+          fi
           boot_guest() {
             local log="$1"
             # Some hosted kernels recreate the KVM device after guest shutdown.
@@ -542,7 +590,7 @@ jobs:
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
             /usr/bin/python3 -E -s -B -c 'import fcntl, os; fd=os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC); assert fcntl.ioctl(fd, 0xAE00, 0)==12; os.close(fd)'
             if ! timeout --signal=TERM --kill-after=20s 8m qemu-system-x86_64 \
-              -accel kvm -cpu host -m 2048 -smp 2 \
+              -accel kvm -cpu host -m 2048 -smp 2 "${firmware[@]}" \
               -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \
               -drive "file=$fixture/seed.img,if=virtio,format=raw,readonly=on" \
               -drive "file=$fixture/payload.iso,media=cdrom,format=raw,readonly=on" \

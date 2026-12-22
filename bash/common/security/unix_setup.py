@@ -1,5 +1,6 @@
 """Explicit preparation of verified local tools for a custom Unix policy."""
 
+import json
 import os
 import pwd
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import apt_packages
 import lynis_bundle
 import mscp_provider
+import rpm_packages
 import scap_runtime
 from artifacts import OperationLock, TrustedDirectory
 from dependencies import MAX_ASSET_BYTES, load_release_manifest, stage_platform_jq, stage_release_asset
@@ -72,11 +74,46 @@ def prepare_scanner_packages(pins, tools, offline):
     return scap_runtime.installed_scanner_pin(pins)
 
 
+def prepare_rpm_packages(source, pins, tools, offline):
+    try:
+        return scap_runtime.installed_scanner_pin(pins)
+    except ValueError:
+        if os.geteuid() != 0:
+            raise PermissionError("The exact distribution scanner packages require elevated setup")
+    environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
+    for pin in pins:
+        query = subprocess.run(["/usr/bin/rpm", "-q", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}-%{RELEASE}\t%{ARCH}", pin.name],
+                               env=environment, capture_output=True, text=True, timeout=30, check=False)
+        expected = f"{pin.name}\t{pin.epoch}\t{pin.version}\t{pin.architecture}"
+        absent = f"package {pin.name} is not installed"
+        if query.returncode == 0 and query.stdout == expected:
+            continue
+        if query.returncode != 1 or query.stdout.strip() != absent or query.stderr:
+            raise ValueError("An installed RPM package differs from the verified release or cannot be identified")
+    with tools.create_run("rpm-" + uuid.uuid4().hex) as packages:
+        identities = rpm_packages.qualify(source, pins, packages.path, offline)
+        packages.write_new("identities.json", json.dumps(identities, indent=2).encode())
+        options = ["/usr/bin/dnf", "install", "-y", "--setopt=install_weak_deps=False", "--setopt=gpgcheck=1", "--setopt=localpkg_gpgcheck=1"]
+        if offline is not None:
+            options.extend(("--cacheonly", "--disablerepo=*"))
+        options.extend(str(packages.path / pin.filename) for pin in pins)
+        packages.verify()
+        process = subprocess.run(options, env=environment, capture_output=True, timeout=600, check=False)
+        packages.write_new("installation.stdout", process.stdout)
+        packages.write_new("installation.stderr", process.stderr)
+        if process.returncode:
+            raise ValueError("Explicit installation of the pinned RPM scanner packages failed")
+    return scap_runtime.installed_scanner_pin(pins)
+
+
 def prepare_openscap(host, candidate, tools, offline):
-    pins = [pin for pin in apt_packages.load_pins() if (pin.distribution, pin.release) == (host["distribution"], host["release"])]
+    source, pins = scap_runtime.distribution_packages(host)
     if not pins:
         raise UnsupportedProvider("This release has no independently verified native OpenSCAP package set")
-    prepare_scanner_packages(pins, tools, offline)
+    if source is not None:
+        prepare_rpm_packages(source, pins, tools, offline)
+    else:
+        prepare_scanner_packages(pins, tools, offline)
     content = candidate["native_content"]
     pin = load_release_manifest().require_asset(content["source_id"])
     with ensure_directory(tools, "scap-archive", 0o700) as archive, ensure_directory(tools, "scap-content", 0o700) as destination:
