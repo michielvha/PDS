@@ -8,6 +8,9 @@ $accepted = @{
     setup    = @('--profile', '--policy', '--offline')
     audit    = @('--profile', '--policy', '--output', '--exceptions', '--host-id', '--target-user')
     diff     = @('--before', '--after')
+    plan     = @('--report', '--output')
+    apply    = @('--plan', '--approve')
+    rollback = @('--transaction')
 }
 $parameters = @{
     '--profile'     = 'Profile'
@@ -19,9 +22,13 @@ $parameters = @{
     '--target-user' = 'TargetUser'
     '--before'      = 'Before'
     '--after'       = 'After'
+    '--report'      = 'Report'
+    '--plan'        = 'Plan'
+    '--approve'     = 'ApprovedDigest'
+    '--transaction' = 'Transaction'
 }
 if ($arguments.Count -eq 0 -or $arguments[0] -cnotin @($accepted.Keys)) {
-    [Console]::Error.WriteLine('Usage: security.ps1 profiles | setup | audit | diff [operation arguments] [--json]')
+    [Console]::Error.WriteLine('Usage: security.ps1 profiles | setup | audit | diff | plan | apply | rollback [operation arguments] [--json]')
     exit 2
 }
 $operation = $arguments[0]
@@ -33,7 +40,7 @@ for ($index = 1; $index -lt $arguments.Count; $index += 2) {
         $invalid = $true
         break
     }
-    $parameter = $parameters[$name]
+    $parameter = if ($operation -ceq 'plan' -and $name -ceq '--output') { 'OutputPath' } else { $parameters[$name] }
     if ($values.ContainsKey($parameter) -or [string]::IsNullOrWhiteSpace($arguments[$index + 1])) {
         $invalid = $true
         break
@@ -42,7 +49,8 @@ for ($index = 1; $index -lt $arguments.Count; $index += 2) {
 }
 if ($operation -in @('setup', 'audit') -and ($values.ContainsKey('Profile') -eq $values.ContainsKey('PolicyPath'))) { $invalid = $true }
 if ($operation -eq 'audit' -and -not $values.ContainsKey('OutputDirectory')) { $invalid = $true }
-if ($operation -eq 'diff' -and $values.Count -ne 2) { $invalid = $true }
+if ($operation -in @('diff', 'plan', 'apply') -and $values.Count -ne 2) { $invalid = $true }
+if ($operation -ceq 'rollback' -and $values.Count -ne 1) { $invalid = $true }
 if ($invalid) {
     $result = ConvertTo-PdsSecurityOperationResult -Operation $operation -Status invalid -Message 'Invalid arguments for the requested security operation.'
 }
@@ -53,6 +61,9 @@ else {
         'setup' { Install-PdsSecurityTools @values }
         'audit' { Invoke-PdsSecurityAudit @values }
         'diff' { Compare-PdsSecurityReport @values }
+        'plan' { New-PdsSecurityPlan @values }
+        'apply' { Invoke-PdsSecurityPlan @values }
+        'rollback' { Undo-PdsSecurityPlan @values }
     }
 }
 $result | ConvertTo-Json -Depth 100

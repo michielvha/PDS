@@ -108,7 +108,6 @@ function New-PdsSecurityInactivityAdapter {
 
 function Get-PdsSecurityInactivityPlanAction {
     param ([Parameter(Mandatory)][psobject]$Adapter, [ValidateRange(1, 900)][int]$Limit, [AllowNull()][string]$PreviousOwner)
-    if (-not $PreviousOwner) { $PreviousOwner = $null }
     $id = 'windows.logon-inactivity'
     $action = [pscustomobject]@{
         id             = $id
@@ -116,7 +115,7 @@ function Get-PdsSecurityInactivityPlanAction {
         resource       = 'windows:local-policy:logon-inactivity'
         before         = & ($Adapter.Read) $null
         desired        = $Limit
-        previous_owner = $PreviousOwner
+        previous_owner = if ($PreviousOwner) { $PreviousOwner } else { $null }
         privilege      = 'elevated'
         side_effects   = @('Apply the maximum local inactivity timeout while retaining an already stricter nonzero value')
         recovery       = 'Restore the exact prior DWORD inactivity value or remove the value if it was absent'

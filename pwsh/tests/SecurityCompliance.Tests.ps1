@@ -12,6 +12,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Transactions.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsOperations.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsRemediation.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsProcessAuditAction.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsInactivityAction.ps1')
 }
@@ -1099,6 +1100,8 @@ Describe 'PDS disposable Windows administrative coordination store' {
             }
             Write-PdsSecurityArtifact -Directory $data -Name 'fixture-policy.json' -Content ([Text.Encoding]::UTF8.GetBytes(($policy | ConvertTo-Json -Depth 20 -Compress)))
             $script:SecurityCoordinatorResolved = [pscustomobject]@{ policy = $policy; exceptions = @() }
+            $script:SecurityCoordinatorHost = $hostIdentity
+            Mock Get-PdsSecurityHostIdentity { $script:SecurityCoordinatorHost }
             Mock Resolve-PdsSecurityPolicyInternal { $script:SecurityCoordinatorResolved }
             Mock Get-PdsSecurityProfilesInternal { [pscustomobject]@{ role = 'server'; providers = @([pscustomobject]@{ id = 'pds' }) } }
             Mock Get-PdsSecurityWindowsRuntimeRevision { 'native-coordinator-fixture' }
@@ -1117,6 +1120,20 @@ Describe 'PDS disposable Windows administrative coordination store' {
             $report.artifacts.path | Should -Contain 'native/host-binding.json'
             $report.artifacts.path | Should -Contain 'native/policy-input-binding.json'
             $report.checks.Count | Should -Be 3
+            # The fixture exercises the exact registered plan protocol on the
+            # observed Datacenter edition. All ownership remains unqualified.
+            $planPath = Join-Path $outputPath 'reviewed-plan.json'
+            $preparedPlan = Invoke-PdsSecurityWindowsPlanOperationInternal -Operation plan -ReportPath $reportPath -OutputPath $planPath -Confirm:$false
+            $preparedPlan.actions | Should -Be 0
+            $preparedPlan.digest | Should -BeExactly (Get-FileHash -LiteralPath $planPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            { Invoke-PdsSecurityWindowsPlanOperationInternal -Operation apply -PlanPath $planPath -ApprovedDigest ('b' * 64) -Confirm:$false } | Should -Throw
+            $transaction = Invoke-PdsSecurityWindowsPlanOperationInternal -Operation apply -PlanPath $planPath -ApprovedDigest $preparedPlan.digest -Confirm:$false
+            $transaction.state | Should -Be 'verified'
+            (Invoke-PdsSecurityWindowsPlanOperationInternal -Operation apply -PlanPath $planPath -ApprovedDigest $preparedPlan.digest -Confirm:$false).transaction_id | Should -BeExactly $transaction.transaction_id
+            # Recovery must remain available when the original policy changes.
+            Set-PdsSecurityJournal -Directory $data -Name 'fixture-policy.json' -Expected ([IO.File]::ReadAllBytes($fixturePolicy)) -Content ([Text.Encoding]::UTF8.GetBytes('{}')) -Confirm:$false
+            { Invoke-PdsSecurityWindowsPlanOperationInternal -Operation apply -PlanPath $planPath -ApprovedDigest $preparedPlan.digest -Confirm:$false } | Should -Throw
+            (Invoke-PdsSecurityWindowsPlanOperationInternal -Operation rollback -TransactionId $transaction.transaction_id -Confirm:$false).state | Should -Be 'rolled_back'
             $after = Get-PdsSecurityWindowsControlEvidence
             ($after.native | ConvertTo-Json -Depth 20 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 20 -Compress)
         }
@@ -1141,6 +1158,29 @@ Describe 'PDS public Windows operation argument contract' {
         $LASTEXITCODE | Should -Be 2
         $auditResult = ($audit -join "`n") | ConvertFrom-Json -ErrorAction Stop
         $auditResult.status | Should -Be 'unsupported'
+        $plan = & $engine -NoLogo -NoProfile -File $cli plan --report invalid.json --output plan.json --json
+        $LASTEXITCODE | Should -Be 2
+        (($plan -join "`n") | ConvertFrom-Json).status | Should -Be 'invalid'
+        $apply = & $engine -NoLogo -NoProfile -File $cli apply --plan plan.json --approve invalid --json
+        $LASTEXITCODE | Should -Be 2
+        (($apply -join "`n") | ConvertFrom-Json).status | Should -Be 'invalid'
+        $rollback = & $engine -NoLogo -NoProfile -File $cli rollback --transaction '../invalid' --json
+        $LASTEXITCODE | Should -Be 2
+        (($rollback -join "`n") | ConvertFrom-Json).status | Should -Be 'invalid'
+    }
+}
+
+Describe 'PDS Windows manual plan findings' {
+    It 'retains unresolved selected findings without turning them into actions' {
+        $report = [pscustomobject]@{ checks = @(
+                [pscustomobject]@{ provider = 'pds'; id = 'failed'; selected = $true; waiver = $null; assessment = 'fail' },
+                [pscustomobject]@{ provider = 'pds'; id = 'unknown'; selected = $true; waiver = $null; assessment = 'not_checked' },
+                [pscustomobject]@{ provider = 'pds'; id = 'passed'; selected = $true; waiver = $null; assessment = 'pass' },
+                [pscustomobject]@{ provider = 'pds'; id = 'waived'; selected = $true; waiver = @{ id = 'waiver' }; assessment = 'fail' },
+                [pscustomobject]@{ provider = 'pds'; id = 'excluded'; selected = $false; waiver = $null; assessment = 'fail' })
+        }
+        $findings = @(Get-PdsSecurityWindowsManualFinding -Report $report)
+        ($findings.id -join ',') | Should -BeExactly 'failed,unknown'
     }
 }
 
@@ -1153,16 +1193,19 @@ Describe 'PDS individually reversible Windows process creation audit' {
         $fixture.metadata.policy_binding = 'a' * 64
         $fixture.value = 0
         { Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter } | Should -Throw
+        $fixture.value = 4
+        { Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter } | Should -Throw
         $fixture.value = 2
         $action = Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter
         $action.controls | Should -Contain 'windows.process-creation-audit'
         $action.before.value | Should -Be 2
+        ($null -eq $action.previous_owner) | Should -BeTrue
         (& ($adapter.RecognizeInterrupted) $action 'fixture' $fixture) | Should -BeFalse
     }
 
     It 'enables native successful process creation audit and restores the exact disposable fixture and original mask' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
         $original = Get-PdsSecurityProcessCreationAuditMask
-        if ($original -notin @(1, 2, 3, 4)) {
+        if ($original -notin @(1, 2, 3)) {
             Set-ItResult -Skipped -Because 'The native audit mask has no exactly restorable representation.'
             return
         }
@@ -1171,8 +1214,8 @@ Describe 'PDS individually reversible Windows process creation audit' {
             Set-ItResult -Skipped -Because 'The disposable Windows fixture has a management ownership conflict.'
             return
         }
-        $fixtureBefore = if ($original -band 2) { 2 } else { 4 }
-        $fixtureAfter = if ($fixtureBefore -eq 4) { 1 } else { $fixtureBefore -bor 1 }
+        $fixtureBefore = 2
+        $fixtureAfter = 3
         $parent = Open-PdsSecurityDirectory -Path $TestDrive -Private
         try { $directory = New-PdsSecurityRunDirectory -Directory $parent -Name 'native-process-audit-transaction' }
         finally { Close-PdsSecurityDirectory -Directory $parent }
@@ -1180,7 +1223,7 @@ Describe 'PDS individually reversible Windows process creation audit' {
         try {
             # The known local ownership record is a fixture-only precondition on
             # a hosted disposable OS. Actual production ownership remains unknown.
-            if ($original -ne $fixtureBefore) { Restore-PdsSecurityProcessCreationSuccess -Applied $original -Original $fixtureBefore -Confirm:$false }
+            if ($original -ne $fixtureBefore) { Invoke-PdsSecurityProcessCreationAuditPol -Expected $original -Target $fixtureBefore -Confirm:$false }
             (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $fixtureBefore
             $metadata = [pscustomobject]@{ ownership = 'local'; policy_binding = 'a' * 64; scope = 'disposable-native-fixture' }
             $snapshot = { [pscustomobject]@{ present = $true; value = [Pds.Security.NativeAuditPolicy]::ReadProcessCreationFlags(); metadata = $metadata } }.GetNewClosure()
@@ -1228,24 +1271,8 @@ Describe 'PDS individually reversible Windows process creation audit' {
             if ($handle) { $handle.Dispose() }
             Close-PdsSecurityDirectory -Directory $directory
             $current = Get-PdsSecurityProcessCreationAuditMask
-            try {
-                if ($original -eq $fixtureAfter -and $current -eq $fixtureBefore) {
-                    Enable-PdsSecurityProcessCreationSuccess -Original $fixtureBefore -Confirm:$false
-                }
-                elseif ($original -eq $fixtureBefore -and $current -eq $fixtureAfter) {
-                    Restore-PdsSecurityProcessCreationSuccess -Applied $fixtureAfter -Original $original -Confirm:$false
-                }
-            }
-            catch { Write-Verbose 'The disposable fixture will independently attempt its original audit settings.' }
-            $current = Get-PdsSecurityProcessCreationAuditMask
-            if ($current -ne $original -and $current -in @(0, $fixtureBefore, $fixtureAfter)) {
-                # Independent fixture cleanup only: restore the originally observed
-                # two flags for this exact subcategory on the hosted disposable VM.
-                $auditpol = Join-Path ([Environment]::GetFolderPath('System')) 'auditpol.exe'
-                $success = if ($original -band 1) { 'enable' } else { 'disable' }
-                $failure = if ($original -band 2) { 'enable' } else { 'disable' }
-                & $auditpol /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' "/success:$success" "/failure:$failure" | Out-Null
-                $LASTEXITCODE | Should -Be 0
+            if ($current -ne $original -and $current -in @($fixtureBefore, $fixtureAfter)) {
+                Invoke-PdsSecurityProcessCreationAuditPol -Expected $current -Target $original -Confirm:$false
             }
             (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $original
         }

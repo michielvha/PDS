@@ -19,7 +19,8 @@ function Get-PdsSecurityTransactionStoreInternal {
         [Parameter(Mandatory)][psobject]$Directory,
         [Parameter(Mandatory)][Microsoft.Win32.SafeHandles.SafeFileHandle]$LockHandle,
         [Parameter(Mandatory)][scriptblock]$Context,
-        [Parameter(Mandatory)][scriptblock]$AdapterFor
+        [Parameter(Mandatory)][scriptblock]$AdapterFor,
+        [scriptblock]$RecoveryContext = $Context
     )
     # The lock and adapter registry are created internally by PDS. They are
     # never provided by the plan or policy document.
@@ -27,7 +28,7 @@ function Get-PdsSecurityTransactionStoreInternal {
         throw 'A private transaction directory and held operation lock are required.'
     }
     Assert-PdsSecurityDirectoryCurrent -Directory $Directory
-    [pscustomobject]@{ Directory = $Directory; LockHandle = $LockHandle; Context = $Context; AdapterFor = $AdapterFor }
+    [pscustomobject]@{ Directory = $Directory; LockHandle = $LockHandle; Context = $Context; AdapterFor = $AdapterFor; RecoveryContext = $RecoveryContext }
 }
 
 function Get-PdsSecurityTransactionRecord {
@@ -140,7 +141,7 @@ function Assert-PdsSecurityApprovedPlan {
 
 function Assert-PdsSecurityTransactionContext {
     param ([psobject]$Store, [psobject]$Plan, [switch]$Restore)
-    $current = & $Store.Context
+    $current = if ($Restore) { & $Store.RecoveryContext } else { & $Store.Context }
     $fields = if ($Restore) { @('host_binding', 'scope') } else { @('host_binding', 'scope', 'policy', 'report_id', 'report_digest', 'tools') }
     foreach ($field in $fields) {
         if (-not $current.PSObject.Properties[$field] -or -not (Test-PdsSecurityTransactionEquality $current.$field $Plan.$field)) {
