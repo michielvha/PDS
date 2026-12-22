@@ -476,6 +476,10 @@ jobs:
           fixture="$PDS_NATIVE_GUEST_FIXTURE"
           boot_guest() {
             local log="$1"
+            # Some hosted kernels recreate the KVM device after guest shutdown.
+            # Re-establish this job user's scoped device ACL for every boot.
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            /usr/bin/python3 -E -s -B -c 'import fcntl, os; fd=os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC); assert fcntl.ioctl(fd, 0xAE00, 0)==12; os.close(fd)'
             if ! timeout --signal=TERM --kill-after=20s 8m qemu-system-x86_64 \
               -accel kvm -cpu host -m 2048 -smp 2 \
               -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \

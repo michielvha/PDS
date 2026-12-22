@@ -215,11 +215,28 @@
       }
     }
   ],
+  "references": [
+    {
+      "id": "microsoft-sct-25h2",
+      "source": "microsoft-sct-reference",
+      "release": "25H2",
+      "sha256": "1027a9b1fe08daef3496aa3f179afc61330ba908bfeeafbcb4cad1f39c2266f0"
+    },
+    {
+      "id": "microsoft-sct-2022",
+      "source": "microsoft-sct-reference",
+      "release": "2022",
+      "sha256": "6d1af5e1fd80c032379afe81b118264fe35978e389d2e2e630aedb082e47f549"
+    },
+    {
+      "id": "microsoft-sct-2025",
+      "source": "microsoft-sct-reference",
+      "release": "2602",
+      "sha256": "0fc1619e1b4a3eb88e3268361566eb3e911fe0d714046b4d09e843e8dae495d5"
+    }
+  ],
   "unqualified": {
     "openscap": "Exact signed distribution packages and runtime identities require qualification for each target.",
-    "microsoft-sct-25h2": "Windows 11 v25H2 Security Baseline.zip requires independently qualified content identity.",
-    "microsoft-sct-2022": "Windows Server 2022 Security Baseline.zip requires independently qualified content identity.",
-    "microsoft-sct-2025": "Windows Server 2025 Security Baseline - 2602.zip requires independently qualified content identity.",
     "lgpo": "LGPO 3.0.2004.13001 has exact verified archive, executable and native Authenticode identities in windows-tool-lock.json; individual local policy actions remain unqualified.",
     "policy-analyzer": "PolicyAnalyzer.zip requires independently qualified executable identity.",
     "macos-bash": "A qualified Homebrew Bash and its runtime identity are required.",

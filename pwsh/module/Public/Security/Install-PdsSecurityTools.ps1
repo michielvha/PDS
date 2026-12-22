@@ -11,15 +11,26 @@ function Install-PdsSecurityTools {
         [ValidateNotNullOrEmpty()][string]$OfflineDirectory
     )
     $private = Join-Path $PSScriptRoot '../../Private/Security'
-    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsOperations')) {
+    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsSctReference', 'WindowsProfileMaterialization', 'WindowsOperations')) {
         . (Join-Path $private "$name.ps1")
     }
-    if (-not $IsWindows -or $ProfileId) {
+    if (-not $IsWindows) {
         return (ConvertTo-PdsSecurityOperationResult -Operation setup -Status unsupported -Message 'The selected native Windows policy or built-in inventory is unavailable.')
     }
     try {
-        $policyFile = [IO.Path]::GetFullPath($PolicyPath)
-        $identity = Get-PdsSecurityWindowsPolicyTarget -PolicyPath $policyFile -HostId setup
+        $parameters = @{ OfflineDirectory = $OfflineDirectory; Confirm = $false }
+        if ($ProfileId) {
+            $profileTarget = Get-PdsSecurityWindowsProfileTarget -ProfileId $ProfileId -HostId setup
+            $parameters.HostIdentity = $profileTarget.HostIdentity
+            $parameters.ProfileCandidate = $profileTarget.Profile
+            $selection = $ProfileId
+        }
+        else {
+            $policyFile = [IO.Path]::GetFullPath($PolicyPath)
+            $parameters.PolicyPath = $policyFile
+            $parameters.HostIdentity = Get-PdsSecurityWindowsPolicyTarget -PolicyPath $policyFile -HostId setup
+            $selection = $policyFile
+        }
     }
     catch [ArgumentException] {
         return (ConvertTo-PdsSecurityOperationResult -Operation setup -Status invalid -Message 'The custom security policy is invalid.')
@@ -27,12 +38,12 @@ function Install-PdsSecurityTools {
     catch {
         return (ConvertTo-PdsSecurityOperationResult -Operation setup -Status unsupported -Message 'The local Windows target or supplied policy is unsupported.')
     }
-    if (-not $PSCmdlet.ShouldProcess($policyFile, 'Explicitly prepare verified Windows security dependencies')) {
+    if (-not $PSCmdlet.ShouldProcess($selection, 'Explicitly prepare verified Windows security dependencies')) {
         return (ConvertTo-PdsSecurityOperationResult -Operation setup -Status success -Message 'The dependency setup was previewed.' -Data ([pscustomobject]@{ preview = $true }))
     }
     try {
-        $data = Initialize-PdsSecurityWindowsPolicyToolset -PolicyPath $policyFile -HostIdentity $identity -OfflineDirectory $OfflineDirectory -Confirm:$false
-        ConvertTo-PdsSecurityOperationResult -Operation setup -Status success -Message 'The selected custom policy dependencies were verified.' -Data $data
+        $data = Initialize-PdsSecurityWindowsPolicyToolset @parameters
+        ConvertTo-PdsSecurityOperationResult -Operation setup -Status success -Message 'The selected policy dependencies were verified.' -Data $data
     }
     catch [ArgumentException] { ConvertTo-PdsSecurityOperationResult -Operation setup -Status invalid -Message 'The custom policy is invalid or incompatible.' }
     catch [NotSupportedException] { ConvertTo-PdsSecurityOperationResult -Operation setup -Status unsupported -Message 'A selected native provider is unsupported.' }

@@ -14,7 +14,7 @@ import resource
 import stat
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -99,6 +99,7 @@ class ReleaseManifest:
     assets: dict
     repositories: dict
     unqualified: dict
+    references: dict = field(default_factory=dict)
 
     def require_repository_file(self, source_id, source_path):
         source = self.repositories.get(source_id)
@@ -154,10 +155,19 @@ def load_release_manifest(data_directory=None):
         if record["id"] in repositories or record["id"] in assets:
             raise ValueError(f"Duplicate source identity: {record['id']}")
         repositories[record["id"]] = record
+    references = {}
+    for record in manifest.get("references", []):
+        if (set(record) != {"id", "source", "release", "sha256"} or record["source"] != "microsoft-sct-reference"
+                or not SAFE_ID.fullmatch(record["id"]) or not SAFE_ID.fullmatch(record["release"])
+                or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])):
+            raise ValueError("Invalid pinned data-only reference identity")
+        if record["id"] in assets or record["id"] in repositories or record["id"] in references:
+            raise ValueError("Duplicate pinned source identity")
+        references[record["id"]] = record
     unqualified = manifest["unqualified"]
-    if set(unqualified).intersection(assets) or set(unqualified).intersection(repositories):
+    if set(unqualified).intersection(set(assets) | set(repositories) | set(references)):
         raise ValueError("Conflicting pinned and unqualified source identities")
-    result = ReleaseManifest(assets, repositories, unqualified)
+    result = ReleaseManifest(assets, repositories, unqualified, references)
     for source_id, source in repositories.items():
         if "archive" in source:
             archive = source["archive"]

@@ -83,6 +83,9 @@ def provider_candidate(provider, release, role, sources):
     elif source_id in sources.repositories:
         repository = sources.repositories[source_id]
         identity.update(release=repository["release"], commit=repository["commit"])
+    elif source_id in sources.references:
+        reference = sources.references[source_id]
+        identity.update(release=reference["release"], sha256=reference["sha256"])
     elif source_id in sources.unqualified:
         identity["reason"] = sources.unqualified[source_id]
     else:

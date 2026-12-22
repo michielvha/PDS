@@ -126,9 +126,13 @@ function Get-PdsSecurityScope {
             throw 'The selected user profile is inaccessible or not loaded.'
         }
 
+        $profiles = @(Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($sid.Value)'" -ErrorAction Stop)
+        if ($profiles.Count -ne 1 -or $profiles[0].SID -cne $sid.Value -or -not $profiles[0].Loaded -or
+            -not [IO.Path]::IsPathRooted([string]$profiles[0].LocalPath)) { throw 'The selected native user profile identity is inaccessible or ambiguous.' }
+        $profileRecord = [IO.Path]::GetFullPath([string]$profiles[0].LocalPath).ToLowerInvariant()
         $algorithm = [Security.Cryptography.SHA256]::Create()
         try {
-            $bytes = [Text.Encoding]::UTF8.GetBytes("$($sid.Value)|$($canonicalAccount.Value)")
+            $bytes = [Text.Encoding]::UTF8.GetBytes("$($sid.Value)|$($canonicalAccount.Value)|$profileRecord")
             $record = ([BitConverter]::ToString($algorithm.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
         }
         finally {
@@ -156,14 +160,18 @@ function Get-PdsSecurityProviderCandidate {
     if (-not $sourceId) { return $candidate }
     $assets = @($SourceManifest.assets | Where-Object id -CEQ $sourceId)
     $repositories = @($SourceManifest.repositories | Where-Object id -CEQ $sourceId)
+    $references = @($SourceManifest.references | Where-Object id -CEQ $sourceId)
     $unqualified = $SourceManifest.unqualified.PSObject.Properties[$sourceId]
-    if ($assets.Count -eq 1 -and $repositories.Count -eq 0 -and -not $unqualified) {
+    if ($assets.Count -eq 1 -and $repositories.Count -eq 0 -and $references.Count -eq 0 -and -not $unqualified) {
         $identity = [pscustomobject]@{ id = $sourceId; release = $assets[0].release; sha256 = $assets[0].sha256; qualification = 'required' }
     }
-    elseif ($repositories.Count -eq 1 -and $assets.Count -eq 0 -and -not $unqualified) {
+    elseif ($repositories.Count -eq 1 -and $assets.Count -eq 0 -and $references.Count -eq 0 -and -not $unqualified) {
         $identity = [pscustomobject]@{ id = $sourceId; release = $repositories[0].release; commit = $repositories[0].commit; qualification = 'required' }
     }
-    elseif ($unqualified -and $assets.Count -eq 0 -and $repositories.Count -eq 0) {
+    elseif ($references.Count -eq 1 -and $assets.Count -eq 0 -and $repositories.Count -eq 0 -and -not $unqualified) {
+        $identity = [pscustomobject]@{ id = $sourceId; release = $references[0].release; sha256 = $references[0].sha256; qualification = 'required' }
+    }
+    elseif ($unqualified -and $assets.Count -eq 0 -and $repositories.Count -eq 0 -and $references.Count -eq 0) {
         $identity = [pscustomobject]@{ id = $sourceId; qualification = 'required'; reason = $unqualified.Value }
     }
     else { throw 'Unrecognized or ambiguous provider source.' }

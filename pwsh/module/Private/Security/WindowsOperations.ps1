@@ -63,16 +63,18 @@ function Get-PdsSecurityWindowsPolicyTarget {
 }
 
 function Initialize-PdsSecurityWindowsPolicyToolset {
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Policy')]
     param (
-        [Parameter(Mandatory)][string]$PolicyPath,
+        [Parameter(Mandatory, ParameterSetName = 'Policy')][string]$PolicyPath,
+        [Parameter(Mandatory, ParameterSetName = 'Profile')][psobject]$ProfileCandidate,
         [Parameter(Mandatory)][psobject]$HostIdentity,
         [string]$OfflineDirectory
     )
     $scope = Get-PdsSecurityScope
     $elevated = $scope.privilege -ceq 'elevated'
     $paths = Get-PdsSecurityWindowsStorePath
-    if (-not $PSCmdlet.ShouldProcess($PolicyPath, 'Prepare verified local assessment dependencies')) { return }
+    $selection = if ($ProfileCandidate) { $ProfileCandidate.id } else { $PolicyPath }
+    if (-not $PSCmdlet.ShouldProcess($selection, 'Prepare verified local assessment dependencies')) { return }
     if ($elevated) { $null = Initialize-PdsSecurityWindowsHostStore -Confirm:$false }
     $lock = Open-PdsSecurityOperationLock -Path $paths.Lock
     $tools = $null
@@ -83,9 +85,13 @@ function Initialize-PdsSecurityWindowsPolicyToolset {
         $jq = Join-Path $tools.Path $jqName
         $run = New-PdsSecurityRunDirectory -Directory $tools -Name ('setup-' + [Guid]::NewGuid().ToString('N')) -Confirm:$false
         Write-PdsSecurityArtifact -Directory $run -Name 'host.json' -Content ([Text.Encoding]::UTF8.GetBytes(($HostIdentity | ConvertTo-Json -Compress)))
-        $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $PolicyPath -HostPath (Join-Path $run.Path 'host.json') -JqExecutable $jq
-        $selected = @($resolved.policy.providers.id)
-        if (@($selected | Where-Object { $_ -cnotin @('pds', 'hardeningkitty') }).Count) { throw [NotSupportedException]::new('A selected assessment provider has no qualified Windows setup adapter.') }
+        $resolved = $null
+        if ($ProfileCandidate) { $selected = @($ProfileCandidate.providers.id) }
+        else {
+            $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $PolicyPath -HostPath (Join-Path $run.Path 'host.json') -JqExecutable $jq
+            $selected = @($resolved.policy.providers.id)
+        }
+        if (@($selected | Where-Object { $_ -cnotin @('pds', 'hardeningkitty', 'microsoft-sct') }).Count) { throw [NotSupportedException]::new('A selected assessment provider has no qualified Windows setup adapter.') }
         if ($selected -ccontains 'hardeningkitty') {
             $candidate = @(Get-PdsSecurityProfilesInternal -HostIdentity $HostIdentity | Where-Object role -CEQ $HostIdentity.role)[0].providers | Where-Object id -CEQ 'hardeningkitty'
             $source = Get-PdsSecurityPrivateChildDirectory -Directory $tools -Name 'hardeningkitty' -Confirm:$false
@@ -103,6 +109,19 @@ function Initialize-PdsSecurityWindowsPolicyToolset {
                 if ($lists) { Close-PdsSecurityDirectory -Directory $lists }
                 Close-PdsSecurityDirectory -Directory $source
             }
+        }
+        if ($selected -ccontains 'microsoft-sct') {
+            $candidate = @(Get-PdsSecurityProfilesInternal -HostIdentity $HostIdentity | Where-Object role -CEQ $HostIdentity.role)[0].providers | Where-Object id -CEQ 'microsoft-sct'
+            $source = Get-PdsSecurityPrivateChildDirectory -Directory $tools -Name 'microsoft-sct' -Confirm:$false
+            try {
+                $pin = Get-PdsSecurityMicrosoftBaselinePin -Id $candidate.native_content.source_id
+                $null = Initialize-PdsSecurityMicrosoftBaselineReference -Pin $pin -Directory $source -OfflineDirectory $OfflineDirectory -Confirm:$false
+            }
+            finally { Close-PdsSecurityDirectory -Directory $source }
+        }
+        if ($ProfileCandidate) {
+            $materialized = Get-PdsSecurityWindowsMaterializedPolicyPath -HostIdentity $HostIdentity -ProfileCandidate $ProfileCandidate -Tools $tools -JqExecutable $jq -Provision -Confirm:$false
+            $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $materialized -HostPath (Join-Path $run.Path 'host.json') -JqExecutable $jq
         }
         [pscustomobject]@{ policy = $resolved.policy.id; providers = @($selected | Sort-Object) }
     }
@@ -134,9 +153,10 @@ function Invoke-PdsSecurityWindowsAssessmentInternal {
         [Parameter(Mandatory)][string]$PolicyPath,
         [Parameter(Mandatory)][psobject]$HostIdentity,
         [Parameter(Mandatory)][string]$OutputDirectory,
-        [string]$ExceptionsPath
+        [string]$ExceptionsPath,
+        [string]$TargetUser
     )
-    $scope = Get-PdsSecurityScope
+    $scope = Get-PdsSecurityScope -TargetUser $TargetUser
     $elevated = $scope.privilege -ceq 'elevated'
     if (-not $ExceptionsPath) { $ExceptionsPath = Join-Path (Get-PdsSecurityDataDirectory) 'empty-exceptions.json' }
     $paths = Get-PdsSecurityWindowsStorePath
@@ -171,6 +191,10 @@ function Invoke-PdsSecurityWindowsAssessmentInternal {
         Write-PdsSecurityArtifact -Directory $native -Name 'host.json' -Content ([Text.Encoding]::UTF8.GetBytes(($HostIdentity | ConvertTo-Json -Compress)))
         $resolved = Resolve-PdsSecurityPolicyInternal -PolicyPath $PolicyPath -HostPath (Join-Path $native.Path 'host.json') -JqExecutable $jq -ExceptionsPath $ExceptionsPath
         Write-PdsSecurityArtifact -Directory $native -Name 'resolved-policy.json' -Content ([Text.Encoding]::UTF8.GetBytes(($resolved | ConvertTo-Json -Depth 100 -Compress)))
+        if ($scope.kind -ceq 'user' -and $resolved.policy.providers.id -cnotcontains 'microsoft-sct') {
+            throw [NotSupportedException]::new('The selected user scope requires an explicit Microsoft reference provider.')
+        }
+        $targetSid = if ($scope.kind -ceq 'user') { $scope.principal.id } else { $null }
         $candidates = @(Get-PdsSecurityProfilesInternal -HostIdentity $HostIdentity | Where-Object role -CEQ $HostIdentity.role)[0].providers
         $providers = [Collections.Generic.List[object]]::new()
         foreach ($reference in $resolved.policy.providers) {
@@ -194,9 +218,20 @@ function Invoke-PdsSecurityWindowsAssessmentInternal {
                         Close-PdsSecurityDirectory -Directory $source
                     }
                 }
+                elseif ($reference.id -ceq 'microsoft-sct') {
+                    $source = Open-PdsSecurityDirectory -Path (Join-Path $tools.Path 'microsoft-sct') -Private -AdministratorOnly:$elevated
+                    try {
+                        $candidate = $candidates | Where-Object id -CEQ 'microsoft-sct'
+                        $providers.Add((Get-PdsSecurityMicrosoftBaselineProvider -Source $source -Candidate $candidate -Directory $directory -Role $HostIdentity.role -TargetSid $targetSid))
+                    }
+                    finally { Close-PdsSecurityDirectory -Directory $source }
+                }
                 else { throw [NotSupportedException]::new('A requested Windows native assessment provider has no qualified adapter.') }
             }
             finally { Close-PdsSecurityDirectory -Directory $directory }
+        }
+        if ($scope.kind -ceq 'user' -and (ConvertTo-Json -InputObject (Get-PdsSecurityScope -TargetUser $TargetUser) -Depth 10 -Compress) -cne (ConvertTo-Json -InputObject $scope -Depth 10 -Compress)) {
+            throw 'The selected native Windows user profile changed during assessment.'
         }
         if ($binding) {
             if ((Get-PdsSecurityWindowsHostBinding -Directory $state) -cne $binding) { throw 'The Windows administrative host binding changed during assessment.' }

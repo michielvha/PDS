@@ -6,7 +6,7 @@ function Undo-PdsSecurityPlan {
     [CmdletBinding(SupportsShouldProcess)]
     param ([Parameter(Mandatory)][string]$Transaction)
     $private = Join-Path $PSScriptRoot '../../Private/Security'
-    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsOperations', 'Transactions', 'WindowsRemediation')) {
+    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsSctReference', 'WindowsOperations', 'Transactions', 'WindowsRemediation')) {
         . (Join-Path $private "$name.ps1")
     }
     if ($Transaction -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$') {

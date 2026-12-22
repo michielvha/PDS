@@ -161,7 +161,7 @@ class SupportTests(unittest.TestCase):
                        "providers": [{"id": "microsoft-sct", "profile": "windows-11-25h2", "version": "unqualified", "digest": "b" * 64}],
                        "rules": [{"provider": "microsoft-sct", "id": "fixture-control", "required": True, "selected": True, "expected": None}]}
         self.assertEqual(2, self.resolve(unavailable, host=windows).returncode)
-        for host, provider_id in ((ubuntu_host(), "lynis"), (windows, "hardeningkitty"),
+        for host, provider_id in ((ubuntu_host(), "lynis"), (windows, "hardeningkitty"), (windows, "microsoft-sct"),
                                   ({"id": "fixture", "family": "macos", "release": "27", "architecture": "arm64", "role": "workstation"}, "mscp")):
             with self.subTest(provider=provider_id):
                 available = json.loads(self.run_function("pds_security_profiles", self.write_json("host.json", host)).stdout)
@@ -354,7 +354,8 @@ class ReleasePinTests(unittest.TestCase):
         self.assertEqual("lynis-3.1.7.tar.gz", sources.assets["lynis"].asset_name)
         self.assertEqual("tahoe_rev3", sources.repositories["mscp-26"]["release"])
         self.assertEqual("release_27.1", sources.repositories["mscp-27"]["release"])
-        self.assertIn("microsoft-sct-25h2", sources.unqualified)
+        self.assertEqual("25H2", sources.references["microsoft-sct-25h2"]["release"])
+        self.assertIn("policy-analyzer", sources.unqualified)
         with self.assertRaises(ValueError):
             sources.require_asset("microsoft-sct-25h2")
         with self.assertRaises(ValueError):
@@ -720,7 +721,10 @@ class ReleasePinTests(unittest.TestCase):
                    "generated": ["machine-rule", "user-rule"], "upstream_sha256": "b" * 64}
         for target in (None, "fixture-user"):
             with self.subTest(target=target), TrustedDirectory(self.destination, private=True) as parent:
-                with parent.create_run("machine" if target is None else "ordinary") as directory,                         patch.object(mscp_provider, "prepared", return_value=fixture), patch.object(mscp_provider.os, "geteuid", return_value=0 if target is None else 501),                         patch.object(mscp_provider, "audit", side_effect=AssertionError("unqualified scope cannot execute the native scanner")):
+                with (parent.create_run("machine" if target is None else "ordinary") as directory,
+                      patch.object(mscp_provider, "prepared", return_value=fixture),
+                      patch.object(mscp_provider.os, "geteuid", return_value=0 if target is None else 501),
+                      patch.object(mscp_provider, "audit", side_effect=AssertionError("unqualified scope cannot execute the native scanner"))):
                     provider = mscp_provider.collect(host, candidate, directory, self.offline, target)
                     self.assertEqual("unavailable", provider["coverage"])
                     self.assertEqual(["machine-rule", "user-rule"], [rule["id"] for rule in provider["checks"]])

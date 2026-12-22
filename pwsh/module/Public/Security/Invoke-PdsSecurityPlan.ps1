@@ -6,7 +6,7 @@ function Invoke-PdsSecurityPlan {
     [CmdletBinding(SupportsShouldProcess)]
     param ([Parameter(Mandatory)][string]$Plan, [Parameter(Mandatory)][string]$ApprovedDigest)
     $private = Join-Path $PSScriptRoot '../../Private/Security'
-    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsOperations', 'Transactions', 'WindowsRemediation')) {
+    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsSctReference', 'WindowsOperations', 'Transactions', 'WindowsRemediation')) {
         . (Join-Path $private "$name.ps1")
     }
     if ($ApprovedDigest -cnotmatch '^[a-f0-9]{64}$') {

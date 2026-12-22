@@ -40,6 +40,16 @@ function Assert-PdsSecurityWindowsPlanProviderIdentity {
                 Close-PdsSecurityDirectory -Directory $source
             }
         }
+        elseif ($reference.id -ceq 'microsoft-sct') {
+            $candidate = @(Get-PdsSecurityProfilesInternal -HostIdentity $HostIdentity | Where-Object role -CEQ $HostIdentity.role)[0].providers | Where-Object id -CEQ 'microsoft-sct'
+            $pin = Get-PdsSecurityMicrosoftBaselinePin -Id $candidate.native_content.source_id
+            if ($pin.policy_sha256 -cne $reference.digest -or $pin.release -cne $reference.version -or $pin.release -cne $observed[0].version) {
+                throw 'The selected Microsoft reference content changed.'
+            }
+            $source = Open-PdsSecurityDirectory -Path (Join-Path $ToolDirectory.Path 'microsoft-sct') -Private -AdministratorOnly
+            try { $null = Get-PdsSecurityMicrosoftBaselineInventory -Pin $pin -Directory $source }
+            finally { Close-PdsSecurityDirectory -Directory $source }
+        }
         else { throw 'The assessed provider has no qualified Windows plan adapter.' }
     }
 }

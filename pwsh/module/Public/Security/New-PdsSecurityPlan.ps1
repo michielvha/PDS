@@ -6,7 +6,7 @@ function New-PdsSecurityPlan {
     [CmdletBinding(SupportsShouldProcess)]
     param ([Parameter(Mandatory)][string]$Report, [Parameter(Mandatory)][string]$OutputPath)
     $private = Join-Path $PSScriptRoot '../../Private/Security'
-    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsOperations', 'Transactions', 'WindowsRemediation')) {
+    foreach ($name in @('OperationResult', 'Profiles', 'Artifacts', 'Dependencies', 'Reports', 'WindowsStore', 'WindowsSctReference', 'WindowsOperations', 'Transactions', 'WindowsRemediation')) {
         . (Join-Path $private "$name.ps1")
     }
     if ([IO.Path]::GetFileName($Report) -cne 'assessment.json' -or [IO.Path]::GetFileName($OutputPath) -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$' -or

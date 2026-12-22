@@ -89,3 +89,35 @@ function Get-PdsSecurityHardeningKittyProvider {
         checks         = @($checks.ToArray())
     }
 }
+
+function Get-PdsSecurityMicrosoftBaselineProvider {
+    param ([Parameter(Mandatory)][psobject]$Source, [Parameter(Mandatory)][psobject]$Candidate,
+        [Parameter(Mandatory)][psobject]$Directory, [Parameter(Mandatory)][ValidateSet('workstation', 'server')][string]$Role, [string]$TargetSid)
+    $pin = Get-PdsSecurityMicrosoftBaselinePin -Id $Candidate.native_content.source_id
+    if ($pin.policy_sha256 -cne $Candidate.native_content.sha256 -or $pin.release -cne $Candidate.native_content.source_release -or
+        $pin.rule_count -ne $Candidate.native_content.inventory_count) { throw 'The verified SCT reference differs from the native profile.' }
+    $inventory = Get-PdsSecurityMicrosoftBaselineInventory -Pin $pin -Directory $Source
+    $selected = @(Get-PdsSecurityMicrosoftBaselinePolicyName -Pin $pin -Role $Role)
+    $checks = [Collections.Generic.List[object]]::new()
+    $observations = [Collections.Generic.List[object]]::new()
+    foreach ($rule in $inventory.rules) {
+        $result = Get-PdsSecurityMicrosoftBaselineObservation -Rule $rule -SelectedPolicy $selected -TargetSid $TargetSid
+        $checks.Add([pscustomobject]@{
+                id = $rule.id; assessment = $result.assessment; remediation = 'manual'; expected = $result.expected; observed = $result.observed; evidence = 'native/microsoft-sct/observations.json'
+            })
+        $observations.Add([pscustomobject]@{ id = $rule.id; kind = $rule.kind; policy = $rule.policy; scope = $rule.scope;
+                reference = $rule.setting; role_selected = $rule.policy -cin $selected; assessment = $result.assessment; expected = $result.expected;
+                observed = $result.observed; reason = $result.reason
+            })
+    }
+    $native = [pscustomobject]@{ archive_sha256 = $inventory.archive_sha256; policy_sha256 = $inventory.policy_sha256; selected_policies = $selected;
+        client_extensions = $inventory.extensions; observations = $observations.ToArray()
+    }
+    Write-PdsSecurityArtifact -Directory $Directory -Name 'observations.json' -Content ([Text.Encoding]::UTF8.GetBytes(($native | ConvertTo-Json -Depth 30 -Compress)))
+    $known = @($checks | Where-Object assessment -CIn @('pass', 'fail', 'not_applicable'))
+    $coverage = if ($known.Count -eq $checks.Count) { 'complete' } elseif ($known.Count) { 'partial' } else { 'unavailable' }
+    $outcome = if ($coverage -cne 'complete') { 'incomplete' } elseif (@($known | Where-Object assessment -CEQ 'fail').Count) { 'unsatisfied' } else { 'satisfied' }
+    [pscustomobject]@{ id = 'microsoft-sct'; version = $pin.release; source_version = $pin.release; profile = $Candidate.profile;
+        content_digest = $pin.policy_sha256; outcome = $outcome; coverage = $coverage; checks = $checks.ToArray()
+    }
+}

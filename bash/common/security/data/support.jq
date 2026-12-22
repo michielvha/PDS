@@ -95,7 +95,7 @@ def catalogue_rule($rule; $catalogue; $host):
 # Source locks and this matrix are read from the trusted installed package.
 # Runtime qualification and rule inventory checks are separate from source selection.
 def source_pin($sources; $id):
-    ([ $sources.assets[], $sources.repositories[] | select(.id == $id) ]) as $matches
+    ([ $sources.assets[], $sources.repositories[], $sources.references[]? | select(.id == $id) ]) as $matches
     | if ($matches | length) == 1 and ($sources.unqualified | has($id) | not) then $matches[0] else null end;
 
 def matching_file($source; $path; $sha256):
@@ -114,6 +114,7 @@ def expected_provider($provider; $host; $catalogue; $catalogue_digest; $sources)
                 {id:$provider.id, profile:$provider.profile, version:$source.release, digest:$source.sha256}
               elif $content.availability != "candidate" or $content.source_release != $source.release then null
               elif $provider.id == "mscp" and (matching_file($source; $content.path; $content.sha256) | not) then null
+              elif $provider.id == "microsoft-sct" and ($source.source != "microsoft-sct-reference" or $content.sha256 != $source.sha256) then null
               elif $provider.id == "hardeningkitty" and (all($content.lists[]; matching_file($source; .path; .sha256)) | not) then null
               else
                 {id:$provider.id, profile:($content.profile_by_role[$host.role].id // $provider.profile), version:$source.release, digest:$content.sha256}

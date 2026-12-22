@@ -4,6 +4,11 @@ function Get-PdsSecurityMicrosoftBaselinePin {
     $candidates = @($manifest.archives | Where-Object id -CEQ $Id)
     if ($manifest.schema_version -ne 1 -or $candidates.Count -ne 1) { throw 'The Microsoft baseline source identity is unavailable or ambiguous.' }
     $pin = $candidates[0]
+    $reference = @((Get-PdsSecuritySourceManifest).references | Where-Object id -CEQ $Id)
+    if ($reference.Count -ne 1 -or $reference[0].source -cne 'microsoft-sct-reference' -or
+        $reference[0].release -cne $pin.release -or $reference[0].sha256 -cne $pin.policy_sha256) {
+        throw 'Microsoft reference content differs from the shared policy source lock.'
+    }
     $uri = [Uri]$pin.url
     if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'download.microsoft.com' -or $uri.Query -or $uri.Fragment -or $uri.UserInfo -or
         [Uri]::UnescapeDataString([IO.Path]::GetFileName($uri.AbsolutePath)) -cne $pin.publisher_filename -or $pin.filename -cne "$Id.zip" -or
@@ -185,4 +190,97 @@ function Initialize-PdsSecurityMicrosoftBaselineReference {
     # The archive is data-only. Never extract or execute bundled GPO scripts.
     Write-PdsSecurityArtifact -Directory $Directory -Name $Pin.filename -Content $bytes
     Get-PdsSecurityMicrosoftBaselineInventory -Pin $Pin -Directory $Directory
+}
+
+function Get-PdsSecurityMicrosoftBaselinePolicyName {
+    param ([psobject]$Pin, [ValidateSet('workstation', 'server')][string]$Role)
+    if ($Role -ceq 'workstation' -and $Pin.release -ceq '25H2') {
+        return @('MSFT Windows 11 25H2 - Computer', 'MSFT Windows 11 25H2 - User', 'MSFT Windows 11 25H2 - BitLocker',
+            'MSFT Windows 11 25H2 - Credential Guard', 'MSFT Windows 11 25H2 - Defender Antivirus')
+    }
+    if ($Role -ceq 'server' -and $Pin.release -cin @('2022', '2602')) {
+        $prefix = if ($Pin.release -ceq '2022') { 'MSFT Windows Server 2022' } else { 'MSFT Windows Server 2025 v2602' }
+        return @("$prefix - Member Server", "$prefix - Member Server Credential Guard", "$prefix - Defender Antivirus")
+    }
+    throw 'The Microsoft reference baseline differs from the selected local role.'
+}
+
+function Get-PdsSecurityMicrosoftRegistryObservation {
+    param ([psobject]$Setting, [string]$TargetSid)
+    # These relative registry paths originate exclusively in a verified
+    # publisher reference. No arbitrary policy-supplied key is executed.
+    if ($Setting.key -notmatch '^(SOFTWARE|SYSTEM)\\' -or $Setting.type -cnotin @('REG_DWORD', 'REG_SZ')) {
+        return [pscustomobject]@{ assessment = 'not_checked'; expected = $null; observed = $null; reason = 'unsupported_reference_type' }
+    }
+    $hive = [Microsoft.Win32.RegistryHive]::LocalMachine
+    $path = $Setting.key
+    if ($TargetSid) {
+        if ($TargetSid -cnotmatch '^S-\d+(?:-\d+)+$') { throw 'An exact selected native user SID is required.' }
+        $hive = [Microsoft.Win32.RegistryHive]::Users
+        $path = "$TargetSid\$path"
+    }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $key = $base.OpenSubKey($path, $false)
+        if (-not $key) { return [pscustomobject]@{ assessment = 'not_checked'; expected = $null; observed = $null; reason = 'native_registry_key_absent' } }
+        try {
+            if ($Setting.value -notin $key.GetValueNames()) {
+                return [pscustomobject]@{ assessment = 'not_checked'; expected = $null; observed = $null; reason = 'native_registry_value_absent' }
+            }
+            $kind = $key.GetValueKind($Setting.value)
+            if ($Setting.type -ceq 'REG_DWORD' -and $kind -eq [Microsoft.Win32.RegistryValueKind]::DWord) {
+                $expected = [uint32]0
+                if (-not [uint32]::TryParse($Setting.data, [ref]$expected)) { throw 'Unexpected pinned DWORD reference representation.' }
+                $raw = $key.GetValue($Setting.value, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                if ($raw -isnot [int]) { throw 'Ambiguous native DWORD value.' }
+                $observed = [BitConverter]::ToUInt32([BitConverter]::GetBytes($raw), 0)
+                $assessment = if ($observed -eq $expected) { 'pass' } else { 'fail' }
+                return [pscustomobject]@{ assessment = $assessment; expected = $expected; observed = $observed; reason = 'native_registry_dword_read' }
+            }
+            if ($Setting.type -ceq 'REG_SZ' -and $kind -eq [Microsoft.Win32.RegistryValueKind]::String) {
+                $raw = $key.GetValue($Setting.value, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                # Compare strings without exporting potentially sensitive local data.
+                if ($raw -isnot [string]) { throw 'Ambiguous native string value.' }
+                $assessment = if ($raw -ceq $Setting.data) { 'pass' } else { 'fail' }
+                return [pscustomobject]@{ assessment = $assessment; expected = $null; observed = $null; reason = 'native_registry_string_comparison' }
+            }
+            [pscustomobject]@{ assessment = 'fail'; expected = $null; observed = $null; reason = 'native_registry_value_type_differs' }
+        }
+        finally { $key.Dispose() }
+    }
+    finally { $base.Dispose() }
+}
+
+function Get-PdsSecurityMicrosoftBaselineObservation {
+    param ([psobject]$Rule, [string[]]$SelectedPolicy, [string]$TargetSid)
+    if ($Rule.policy -cnotin $SelectedPolicy) {
+        return [pscustomobject]@{ assessment = 'not_checked'; expected = $null; observed = $null; reason = 'source_policy_outside_selected_role' }
+    }
+    try {
+        if ($Rule.kind -ceq 'ComputerConfig') {
+            return (Get-PdsSecurityMicrosoftRegistryObservation -Setting $Rule.setting)
+        }
+        if ($Rule.kind -ceq 'UserConfig' -and $TargetSid) {
+            return (Get-PdsSecurityMicrosoftRegistryObservation -Setting $Rule.setting -TargetSid $TargetSid)
+        }
+        if ($Rule.kind -ceq 'SecurityTemplate' -and $Rule.setting.section -ceq 'Registry Values' -and
+            $Rule.setting.line -ceq 'MACHINE\Software\Microsoft\Windows\CurrentVersion\Policies\System\InactivityTimeoutSecs=4,900') {
+            $native = Get-PdsSecurityInactivityState
+            if ($native.present -and $native.kind -ceq 'DWord' -and $native.value -is [int]) {
+                $assessment = if ($native.value -eq 900) { 'pass' } else { 'fail' }
+                return [pscustomobject]@{ assessment = $assessment; expected = 900; observed = $native.value; reason = 'native_inactivity_value_read' }
+            }
+            return [pscustomobject]@{ assessment = 'not_checked'; expected = 900; observed = $null; reason = 'native_inactivity_value_unavailable' }
+        }
+        if ($Rule.kind -ceq 'AuditSubcategory' -and $Rule.setting.guid -eq '{0CCE922B-69AE-11D9-BED3-505054503030}' -and $Rule.setting.setting -ceq '1') {
+            $native = Get-PdsSecurityProcessCreationAuditMask
+            if ($native -notin @(0, 1, 2, 3, 4)) { throw 'Unexpected native process creation audit options.' }
+            $assessment = if ($native -eq 1) { 'pass' } else { 'fail' }
+            return [pscustomobject]@{ assessment = $assessment; expected = 1; observed = [int]$native; reason = 'native_process_creation_audit_mask_read' }
+        }
+        [pscustomobject]@{ assessment = 'not_checked'; expected = $null; observed = $null; reason = 'native_reference_adapter_unqualified' }
+    }
+    catch {
+        [pscustomobject]@{ assessment = 'error'; expected = $null; observed = $null; reason = 'native_reference_read_failed' }
+    }
 }

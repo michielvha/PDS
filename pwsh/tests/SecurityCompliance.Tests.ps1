@@ -9,6 +9,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsManagement.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsPolicyTools.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsSctReference.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsProfileMaterialization.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsAssessment.ps1')
     . (Join-Path $script:SecurityRoot 'Transactions.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
@@ -40,12 +41,152 @@ Describe 'PDS Microsoft security baseline reference inventory' {
         }
     }
 
+    It 'preserves exact source mismatch for stricter PDS controls and unselected policy groups' {
+        Mock Get-PdsSecurityInactivityState { [pscustomobject]@{ present = $true; value = 300; kind = 'DWord' } }
+        Mock Get-PdsSecurityProcessCreationAuditMask { 3 }
+        $policy = 'MSFT Windows Server 2022 - Member Server'
+        $inactivity = [pscustomobject]@{ kind = 'SecurityTemplate'; policy = $policy; setting = [pscustomobject]@{ section = 'Registry Values'; line = 'MACHINE\Software\Microsoft\Windows\CurrentVersion\Policies\System\InactivityTimeoutSecs=4,900' } }
+        $process = [pscustomobject]@{ kind = 'AuditSubcategory'; policy = $policy; setting = [pscustomobject]@{ guid = '{0cce922b-69ae-11d9-bed3-505054503030}'; setting = '1' } }
+        (Get-PdsSecurityMicrosoftBaselineObservation -Rule $inactivity -SelectedPolicy @($policy)).assessment | Should -Be 'fail'
+        (Get-PdsSecurityMicrosoftBaselineObservation -Rule $process -SelectedPolicy @($policy)).assessment | Should -Be 'fail'
+        (Get-PdsSecurityMicrosoftBaselineObservation -Rule $process -SelectedPolicy @('Different Role')).assessment | Should -Be 'not_checked'
+        $user = [pscustomobject]@{ kind = 'UserConfig'; policy = $policy; setting = [pscustomobject]@{} }
+        (Get-PdsSecurityMicrosoftBaselineObservation -Rule $user -SelectedPolicy @($policy)).assessment | Should -Be 'not_checked'
+    }
+
+    It 'materializes the exact required member-server selection while retaining excluded reference identities' {
+        $pin = [pscustomobject]@{ release = '2022'; policy_sha256 = 'a' * 64 }
+        $script:SctMaterializationPin = $pin
+        $script:SctMaterializationInventory = [pscustomobject]@{ rules = @(
+                [pscustomobject]@{ id = 'sct-member'; policy = 'MSFT Windows Server 2022 - Member Server' },
+                [pscustomobject]@{ id = 'sct-domain'; policy = 'MSFT Windows Server 2022 - Domain Controller' })
+        }
+        Mock Get-PdsSecurityMicrosoftBaselinePin { $script:SctMaterializationPin }
+        Mock Open-PdsSecurityDirectory { [pscustomobject]@{ Path = 'fixture'; AdministratorOnly = $false } }
+        Mock Close-PdsSecurityDirectory {}
+        Mock Get-PdsSecurityMicrosoftBaselineInventory { $script:SctMaterializationInventory }
+        Mock Invoke-PdsSecurityPinnedJq { [pscustomobject]@{ ExitCode = 0; Output = @('{"canonical":"fixture"}') } }
+        $identity = [pscustomobject]@{ id = 'fixture'; family = 'windows'; release = '2022'; architecture = 'x64'; edition = 'Standard Desktop Experience'; role = 'server' }
+        $candidate = [pscustomobject]@{ id = 'windows-fixture-server'; role = 'server'; providers = @([pscustomobject]@{ id = 'microsoft-sct'; profile = 'edition-release-matched'; native_content = [pscustomobject]@{ source_id = 'microsoft-sct-2022'; sha256 = $pin.policy_sha256; source_release = $pin.release } }) }
+        $policy = Get-PdsSecurityWindowsMaterializedPolicy -HostIdentity $identity -ProfileCandidate $candidate -Tools ([pscustomobject]@{ Path = $TestDrive; AdministratorOnly = $false }) -JqExecutable 'fixture'
+        $policy.revision | Should -Match '^sha256-[a-f0-9]{64}$'
+        $policy.providers[0].digest | Should -BeExactly $pin.policy_sha256
+        $policy.rules.Count | Should -Be 2
+        $policy.rules[0].id | Should -Be 'sct-member'
+        $policy.rules[0].selected | Should -BeTrue
+        $policy.rules[0].required | Should -BeTrue
+        $policy.rules[1].id | Should -Be 'sct-domain'
+        $policy.rules[1].selected | Should -BeFalse
+        $policy.rules[1].required | Should -BeFalse
+    }
+
+    It 'reads only the explicitly selected loaded native user profile under a distinct operator token' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
+        $operator = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $fixtureId = [Guid]::NewGuid().ToString('N').Substring(0, 10)
+        $name = 'PdsSct' + $fixtureId
+        $relativeKey = "Software\PDS-SCT-$fixtureId"
+        $password = [Security.SecureString]::new()
+        foreach ($character in ([Guid]::NewGuid().ToString('N') + '!Az9').ToCharArray()) { $password.AppendChar($character) }
+        $password.MakeReadOnly()
+        $account = $null
+        $process = $null
+        $registryPath = $null
+        try {
+            # The account and registry value are unique to this disposable hosted VM.
+            $account = New-LocalUser -Name $name -Password $password -Description 'Disposable PDS native scope fixture' -ErrorAction Stop
+            $sid = $account.SID.Value
+            $sid | Should -Not -BeExactly $operator.User.Value
+            $group = Get-LocalGroup -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) -ErrorAction Stop
+            if ($sid -notin @((Get-LocalGroupMember -Group $group -ErrorAction Stop).SID.Value)) {
+                Add-LocalGroupMember -Group $group -Member $account -ErrorAction Stop
+            }
+            $registryPath = "Registry::HKEY_USERS\$sid\$relativeKey"
+            $childScript = @'
+$ErrorActionPreference = 'Stop'
+$path = 'HKCU:\REPLACE_FIXTURE_KEY'
+try {
+    $null = New-Item -Path $path -Force
+    $null = New-ItemProperty -LiteralPath $path -Name 'Fixture' -PropertyType DWord -Value 42 -Force
+    for ($index = 0; $index -lt 240; $index++) {
+        if ((Get-ItemProperty -LiteralPath $path -ErrorAction SilentlyContinue).PSObject.Properties['Stop']) { break }
+        Start-Sleep -Milliseconds 250
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+}
+'@
+            $childScript = $childScript.Replace('REPLACE_FIXTURE_KEY', $relativeKey)
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
+            $credential = [Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name", $password)
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Credential $credential -LoadUserProfile -WorkingDirectory ([Environment]::GetFolderPath('System')) -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) -PassThru -ErrorAction Stop
+            for ($attempt = 0; $attempt -lt 120 -and -not (Test-Path -LiteralPath $registryPath); $attempt++) {
+                if ($process.HasExited) { throw 'The controlled ordinary-user process exited before loading its profile.' }
+                Start-Sleep -Milliseconds 250
+            }
+            Test-Path -LiteralPath $registryPath | Should -BeTrue
+            $scope = Get-PdsSecurityScope -TargetUser $sid
+            $scope.kind | Should -Be 'user'
+            $scope.privilege | Should -Be 'elevated'
+            $scope.principal.id | Should -BeExactly $sid
+            $scope.principal.record | Should -Match '^[a-f0-9]{64}$'
+            $rule = [pscustomobject]@{ kind = 'UserConfig'; policy = 'User Fixture'; setting = [pscustomobject]@{ key = $relativeKey; value = 'Fixture'; type = 'REG_DWORD'; data = '42' } }
+            (Get-PdsSecurityMicrosoftBaselineObservation -Rule $rule -SelectedPolicy 'User Fixture').assessment | Should -Be 'not_checked'
+            $observed = Get-PdsSecurityMicrosoftBaselineObservation -Rule $rule -SelectedPolicy 'User Fixture' -TargetSid $scope.principal.id
+            $observed.assessment | Should -Be 'pass'
+            $observed.observed | Should -Be 42
+            Test-Path -LiteralPath "HKCU:\$relativeKey" | Should -BeFalse
+            (ConvertTo-Json -InputObject (Get-PdsSecurityScope -TargetUser $sid) -Depth 10 -Compress) | Should -BeExactly (ConvertTo-Json -InputObject $scope -Depth 10 -Compress)
+        }
+        finally {
+            try {
+                if ($process -and -not $process.HasExited) {
+                    if ($registryPath -and (Test-Path -LiteralPath $registryPath)) {
+                        $null = New-ItemProperty -LiteralPath $registryPath -Name 'Stop' -PropertyType DWord -Value 1 -Force -ErrorAction SilentlyContinue
+                    }
+                    if (-not $process.WaitForExit(10000)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue; $null = $process.WaitForExit(10000) }
+                }
+                if ($process) { $process.Dispose() }
+                if ($account) {
+                    try {
+                        $ownedProfile = $null
+                        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                            $ownedProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'" -ErrorAction Stop
+                            if (-not $ownedProfile -or -not $ownedProfile.Loaded) { break }
+                            Start-Sleep -Milliseconds 250
+                        }
+                        if ($ownedProfile -and $ownedProfile.Loaded) { throw 'The disposable user profile did not unload.' }
+                        if ($ownedProfile) { Remove-CimInstance -InputObject $ownedProfile -Confirm:$false -ErrorAction Stop }
+                    }
+                    finally {
+                        Remove-LocalUser -SID $account.SID -Confirm:$false -ErrorAction Stop
+                        if (Get-LocalUser -SID $account.SID -ErrorAction SilentlyContinue) { throw 'The disposable user account was not removed.' }
+                    }
+                }
+            }
+            finally {
+                $password.Dispose()
+                $operator.Dispose()
+            }
+        }
+    }
+
     It 'verifies and reuses the three publisher reference archives without changing native host state' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
         $initial = Get-PdsSecurityWindowsControlEvidence
+        $sourceDirectory = Get-PdsSecurityDataDirectory
         $parent = Open-PdsSecurityDirectory -Path $TestDrive -Private
         $online = $null
         $offline = $null
+        $data = $null
         try {
+            # GitHub checkout ownership is not necessarily the private native
+            # trust boundary. Stage exact package data using the existing fixture convention.
+            $data = New-PdsSecurityRunDirectory -Directory $parent -Name 'sct-reference-data'
+            foreach ($name in @('source-lock.json', 'windows-baseline-sources.json')) {
+                Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $sourceDirectory $name)))
+            }
+            $script:SecuritySctFixtureData = $data.Path
+            Mock Get-PdsSecurityDataDirectory { $script:SecuritySctFixtureData }
             $online = New-PdsSecurityRunDirectory -Directory $parent -Name 'sct-reference-online'
             $offline = New-PdsSecurityRunDirectory -Directory $parent -Name 'sct-reference-offline'
             foreach ($id in @('microsoft-sct-25h2', 'microsoft-sct-2022', 'microsoft-sct-2025')) {
@@ -59,10 +200,39 @@ Describe 'PDS Microsoft security baseline reference inventory' {
                 $copy = Initialize-PdsSecurityMicrosoftBaselineReference -Pin $pin -Directory $offline -OfflineDirectory $online.Path -Confirm:$false
                 ($copy.rules.id -join ',') | Should -BeExactly ($reference.rules.id -join ',')
                 Write-Host "Verified $id with $($reference.rules.Count) reference settings and $($reference.extensions.Count) extension records."
+                $build = (Get-PdsSecurityWindowsHostInfo).OperatingSystem.BuildNumber
+                if (($id -ceq 'microsoft-sct-2022' -and $build -eq '20348') -or ($id -ceq 'microsoft-sct-2025' -and $build -eq '26100')) {
+                    $evidence = New-PdsSecurityRunDirectory -Directory $parent -Name 'sct-native-observations'
+                    try {
+                        $candidate = [pscustomobject]@{ profile = 'edition-release-matched'; native_content = [pscustomobject]@{ source_id = $id; sha256 = $pin.policy_sha256;
+                                source_release = $pin.release; inventory_count = $pin.rule_count
+                            }
+                        }
+                        $provider = Get-PdsSecurityMicrosoftBaselineProvider -Source $online -Candidate $candidate -Directory $evidence -Role server
+                        $provider.checks.Count | Should -Be $pin.rule_count
+                        $provider.coverage | Should -Be 'partial'
+                        $provider.outcome | Should -Be 'incomplete'
+                        $selected = @(Get-PdsSecurityMicrosoftBaselinePolicyName -Pin $pin -Role server)
+                        $inactivity = @($reference.rules | Where-Object { $_.policy -cin $selected -and $_.kind -ceq 'SecurityTemplate' -and $_.setting.line -like '*InactivityTimeoutSecs=*' })
+                        $process = @($reference.rules | Where-Object { $_.policy -cin $selected -and $_.kind -ceq 'AuditSubcategory' -and $_.setting.guid -eq '{0CCE922B-69AE-11D9-BED3-505054503030}' })
+                        $inactivity.Count | Should -Be 1
+                        $process.Count | Should -Be 1
+                        $processCheck = $provider.checks | Where-Object id -CEQ $process[0].id
+                        $processCheck.observed | Should -Be (Get-PdsSecurityProcessCreationAuditMask)
+                        $processCheck.assessment | Should -Be $(if ($processCheck.observed -eq 1) { 'pass' } else { 'fail' })
+                        $inactivityCheck = $provider.checks | Where-Object id -CEQ $inactivity[0].id
+                        if ($initial.native.inactivity.present -and $initial.native.inactivity.kind -ceq 'DWord') {
+                            $inactivityCheck.observed | Should -Be $initial.native.inactivity.value
+                        }
+                        else { $inactivityCheck.assessment | Should -Be 'not_checked' }
+                        @($provider.checks | Where-Object remediation -CNE 'manual').Count | Should -Be 0
+                    }
+                    finally { Close-PdsSecurityDirectory -Directory $evidence }
+                }
             }
         }
         finally {
-            foreach ($directory in @($offline, $online, $parent)) {
+            foreach ($directory in @($offline, $online, $data, $parent)) {
                 if ($directory) { Close-PdsSecurityDirectory -Directory $directory }
             }
         }
@@ -368,7 +538,7 @@ Describe 'PDS security release pins' {
         finally { Close-PdsSecurityDirectory -Directory $directory }
     }
 
-    It 'rejects an unqualified asset and binds Windows jq to the checked-in release' -Skip:(-not $IsWindows) {
+    It 'keeps data-only Microsoft references separate from executable release assets and binds jq' -Skip:(-not $IsWindows) {
         $source = Join-Path (Get-PdsSecurityDataDirectory) 'source-lock.json'
         $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
         try {
@@ -409,6 +579,9 @@ Describe 'PDS security profile and identity contracts' {
         $sct = $profiles[0].providers | Where-Object id -EQ 'microsoft-sct'
         $sct.native_content.archive | Should -Be 'Windows 11 v25H2 Security Baseline.zip'
         $sct.source_identity.qualification | Should -Be 'required'
+        $sct.source_identity.release | Should -Be '25H2'
+        $sct.native_content.inventory_count | Should -Be 425
+        $sct.native_content.sha256 | Should -BeExactly $sct.source_identity.sha256
     }
 
     It 'rejects unsupported Windows versions and editions' {
@@ -626,16 +799,18 @@ Describe 'PDS HardeningKitty audit evidence' {
         $directory = Open-PdsSecurityDirectory -Path $TestDrive -Private
         try {
             $data = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-data'
-            $module = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-module'
+            $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-tools'
+            $module = New-PdsSecurityRunDirectory -Directory $tools -Name 'hardeningkitty'
+            $sctSource = New-PdsSecurityRunDirectory -Directory $tools -Name 'microsoft-sct'
             $lists = New-PdsSecurityRunDirectory -Directory $module -Name 'lists'
             $reportRun = New-PdsSecurityRunDirectory -Directory $directory -Name 'native-machine-report'
             $native = New-PdsSecurityRunDirectory -Directory $reportRun -Name 'native'
             $execution = New-PdsSecurityRunDirectory -Directory $reportRun -Name 'execution'
             $outputDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'hardeningkitty'
             $pdsDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'pds'
-            $tools = New-PdsSecurityRunDirectory -Directory $directory -Name 'audit-tools'
+            $sctDirectory = New-PdsSecurityRunDirectory -Directory $native -Name 'microsoft-sct'
             try {
-                foreach ($name in @('source-lock.json', 'controls.json', 'support.jq', 'assessment-common.jq', 'assessment-policy.jq', 'compare-assessments.jq')) {
+                foreach ($name in @('source-lock.json', 'controls.json', 'support-matrix.json', 'windows-baseline-sources.json', 'empty-exceptions.json', 'support.jq', 'resolve-policy.jq', 'assessment-common.jq', 'assessment-policy.jq', 'compare-assessments.jq')) {
                     Write-PdsSecurityArtifact -Directory $data -Name $name -Content ([IO.File]::ReadAllBytes((Join-Path $sourceDirectory $name)))
                 }
                 $script:SecurityAuditFixtureData = $data.Path
@@ -670,7 +845,15 @@ Describe 'PDS HardeningKitty audit evidence' {
                     edition = (Get-PdsSecurityWindowsHostInfo).CurrentVersion.EditionID; role = 'server'
                 }
                 $pdsProvider = Get-PdsSecurityWindowsPdsProvider -Directory $pdsDirectory -Role 'server'
-                $providers = @($pdsProvider, $hkProvider)
+                # This Standard identity is a source-selection fixture only. The
+                # combined native report continues to record the actual edition.
+                $standard = [pscustomobject]@{ id = 'source-selection-fixture'; family = 'windows'; release = $release; architecture = 'x64'; edition = 'Standard Desktop Experience'; role = 'server' }
+                $candidateProfile = @(Get-PdsSecurityProfilesInternal -HostIdentity $standard)[0]
+                $sctCandidate = $candidateProfile.providers | Where-Object id -CEQ 'microsoft-sct'
+                $sctPin = Get-PdsSecurityMicrosoftBaselinePin -Id $sctCandidate.native_content.source_id
+                $sctInventory = Initialize-PdsSecurityMicrosoftBaselineReference -Pin $sctPin -Directory $sctSource -Confirm:$false
+                $sctProvider = Get-PdsSecurityMicrosoftBaselineProvider -Source $sctSource -Candidate $sctCandidate -Directory $sctDirectory -Role server
+                $providers = @($pdsProvider, $hkProvider, $sctProvider)
                 $rules = @(
                     foreach ($observedProvider in $providers) {
                         foreach ($check in $observedProvider.checks) {
@@ -691,17 +874,31 @@ Describe 'PDS HardeningKitty audit evidence' {
                 $resolved = [pscustomobject]@{ policy = $policy; exceptions = @() }
                 Write-PdsSecurityArtifact -Directory $native -Name 'resolved-policy.json' -Content ([Text.Encoding]::UTF8.GetBytes(($resolved | ConvertTo-Json -Depth 100 -Compress)))
                 $jq = Join-Path $tools.Path (Save-PdsSecurityReleaseAsset -Id 'jq-windows-x64' -Destination $tools -Confirm:$false)
+                $materializedPath = Get-PdsSecurityWindowsMaterializedPolicyPath -HostIdentity $standard -ProfileCandidate $candidateProfile -Tools $tools -JqExecutable $jq -Provision -Confirm:$false
+                (Get-PdsSecurityWindowsMaterializedPolicyPath -HostIdentity $standard -ProfileCandidate $candidateProfile -Tools $tools -JqExecutable $jq) | Should -BeExactly $materializedPath
+                Write-PdsSecurityArtifact -Directory $data -Name 'standard-source-fixture.json' -Content ([Text.Encoding]::UTF8.GetBytes(($standard | ConvertTo-Json -Compress)))
+                $materialized = Resolve-PdsSecurityPolicyInternal -PolicyPath $materializedPath -HostPath (Join-Path $data.Path 'standard-source-fixture.json') -JqExecutable $jq
+                $materialized.policy.providers.Count | Should -Be 3
+                $sctRules = @($materialized.policy.rules | Where-Object provider -CEQ 'microsoft-sct')
+                $sctRules.Count | Should -Be $sctPin.rule_count
+                $selection = @(Get-PdsSecurityMicrosoftBaselinePolicyName -Pin $sctPin -Role server)
+                $selectedIds = @($sctInventory.rules | Where-Object { $_.policy -cin $selection } | Select-Object -ExpandProperty id | Sort-Object -CaseSensitive)
+                $requiredIds = @($sctRules | Where-Object required | Select-Object -ExpandProperty id | Sort-Object -CaseSensitive)
+                ($requiredIds -join ',') | Should -BeExactly ($selectedIds -join ',')
                 $finishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
                 $saved = Complete-PdsSecurityAssessmentReport -RunDirectory $reportRun -Resolved $resolved -HostIdentity $hostIdentity -Scope (Get-PdsSecurityScope) -Providers $providers -JqExecutable $jq -Revision 'native-fixture' -StartedAt $startedAt -FinishedAt $finishedAt
                 $combined = (Read-PdsSecurityAssessmentReport -Path $saved -JqExecutable $jq).Report
                 $combined.host.edition | Should -BeExactly $hostIdentity.edition
-                $combined.checks.Count | Should -Be ($list.inventory_count + 3)
+                $combined.checks.Count | Should -Be ($list.inventory_count + $sctPin.rule_count + 3)
+                ($combined.providers | Where-Object id -EQ 'microsoft-sct').coverage | Should -Be 'partial'
+                @($combined.artifacts.path) | Should -Contain 'native/microsoft-sct/observations.json'
                 ($combined.providers | Where-Object id -EQ 'hardeningkitty').outcome | Should -BeExactly $report.outcome
                 @($combined.artifacts.path) | Should -Contain 'native/pds/observations.json'
                 @($combined.artifacts.path) | Should -Contain 'native/hardeningkitty/report.csv'
             }
             finally {
-                Close-PdsSecurityDirectory -Directory $tools
+                Close-PdsSecurityDirectory -Directory $sctDirectory
+                Close-PdsSecurityDirectory -Directory $sctSource
                 Close-PdsSecurityDirectory -Directory $pdsDirectory
                 Close-PdsSecurityDirectory -Directory $outputDirectory
                 Close-PdsSecurityDirectory -Directory $execution
@@ -709,6 +906,7 @@ Describe 'PDS HardeningKitty audit evidence' {
                 Close-PdsSecurityDirectory -Directory $reportRun
                 Close-PdsSecurityDirectory -Directory $lists
                 Close-PdsSecurityDirectory -Directory $module
+                Close-PdsSecurityDirectory -Directory $tools
                 Close-PdsSecurityDirectory -Directory $data
             }
         }
