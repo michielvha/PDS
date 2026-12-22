@@ -206,6 +206,27 @@ def qualify(source, pins, destination, offline=None):
         return identities
 
 
+def verify_installation_keyring(source, pins, packages, check_name):
+    """Recheck exact package signatures through the native installation keyring."""
+    with packages.create_run(check_name) as evidence, evidence.create_run("gpg") as gpg:
+        return [verify_installed_keyring(str(packages.path / pin.filename), source, evidence, gpg) for pin in pins]
+
+
+def prepare_installation_keyring(source, pins, packages):
+    """Explicit setup may import only the previously verified distribution key."""
+    try:
+        signers = verify_installation_keyring(source, pins, packages, "native-key-before")
+        imported = False
+    except ValueError:
+        name = source["key_filename"]
+        checked_bytes(packages.read(name, max_bytes=1024 * 1024), source["key_sha256"], 1024 * 1024)
+        native_command(["/usr/bin/rpmkeys", "--import", str(packages.path / name)])
+        signers = verify_installation_keyring(source, pins, packages, "native-key-after")
+        imported = True
+    packages.write_new("installation-keyring.json", json.dumps({"key_sha256": source["key_sha256"], "signature_fingerprints": signers,
+                                                               "imported_verified_distribution_key": imported}, indent=2).encode())
+
+
 def stage_reference(reference, content, archive_directory, destination, offline=None):
     """Verify the signed publisher RPM and read one exact XML member to stdout."""
     source, packages = load_pins("rocky", "9", "x86_64", include_reference=True)

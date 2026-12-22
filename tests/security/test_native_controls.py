@@ -45,7 +45,11 @@ class NativeControlTests(unittest.TestCase):
             evidence = self.adapter.ssh_evidence(self.catalogue, scope)
         self.assertEqual(["fail", "pass", "pass", "pass"], [rule["assessment"] for rule in evidence["checks"]])
         self.assertTrue(all(not state["activation_verified"] for state in evidence["native"].values()))
-        with patch.object(self.adapter, "read_ssh_effective", return_value=(raw + "pubkeyauthentication no\n", "a" * 64)):
+        canonical = "PasswordAuthentication yes\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nPermitRootLogin no\n"
+        with patch.object(self.adapter, "read_ssh_effective", return_value=(canonical, "a" * 64)):
+            evidence = self.adapter.ssh_evidence(self.catalogue, scope)
+        self.assertEqual(["fail", "pass", "pass", "pass"], [rule["assessment"] for rule in evidence["checks"]])
+        with patch.object(self.adapter, "read_ssh_effective", return_value=(raw + "PubkeyAuthentication no\n", "a" * 64)):
             evidence = self.adapter.ssh_evidence(self.catalogue, scope)
         self.assertEqual(["fail", "pass", "error", "pass"], [rule["assessment"] for rule in evidence["checks"]])
         with patch.object(self.adapter, "read_ssh_effective") as query:
@@ -94,6 +98,10 @@ class NativeControlTests(unittest.TestCase):
             if os.environ.get("PDS_SECURITY_DISPOSABLE_GUEST") == "1":
                 independent = subprocess.run(["/usr/sbin/sshd", "-T", "-f", str(config), "-C", primary.argument()], capture_output=True, text=True, timeout=30, check=False)
                 self.assertEqual(0, independent.returncode, independent.stderr[-400:])
+                observed = {key.lower(): value for key, _, value in (line.partition(" ") for line in independent.stdout.splitlines())
+                            if key.lower() in self.adapter.SSH_SETTINGS.values()}
+                self.assertEqual({"passwordauthentication": "no", "kbdinteractiveauthentication": "no",
+                                  "pubkeyauthentication": "yes", "permitrootlogin": "no"}, observed)
             normal = self.adapter.ssh_evidence(self.catalogue, primary, config_path=config)
             changed = self.adapter.ssh_evidence(self.catalogue, alternate, config_path=config)
             self.assertEqual(["pass"] * 4, [rule["assessment"] for rule in normal["checks"]])

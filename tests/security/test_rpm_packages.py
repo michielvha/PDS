@@ -1,6 +1,8 @@
 """Exact RPM source identity and native signature parser tests."""
 
 import sys
+import hashlib
+import json
 import subprocess
 import tempfile
 import unittest
@@ -13,7 +15,7 @@ from artifacts import TrustedDirectory
 import scap_runtime
 import unix_setup
 from profile_discovery import linux_release
-from rpm_packages import checked_bytes, load_pins, primary_fingerprints, verified_signature, verify_installed_keyring
+from rpm_packages import checked_bytes, load_pins, primary_fingerprints, verified_signature, verify_installed_keyring, prepare_installation_keyring
 
 
 class RpmPackageTests(unittest.TestCase):
@@ -86,6 +88,23 @@ class RpmPackageTests(unittest.TestCase):
                 with patch("rpm_packages.native_command", side_effect=[native, "ambiguous public key bytes", duplicate]):
                     with self.assertRaisesRegex(ValueError, "uniquely bind"):
                         verify_installed_keyring("other.rpm", source, directory, gpg)
+
+    def test_setup_imports_only_the_verified_distribution_key_when_needed(self):
+        raw = b"fixture public key"
+        source = {"key_filename": "publisher.key", "key_sha256": hashlib.sha256(raw).hexdigest()}
+        with tempfile.TemporaryDirectory() as name, TrustedDirectory(name, private=True) as directory:
+            directory.write_new(source["key_filename"], raw)
+            with patch("rpm_packages.verify_installation_keyring", side_effect=[ValueError("Key missing"), ["a" * 40]]), patch("rpm_packages.native_command") as native:
+                prepare_installation_keyring(source, [], directory)
+                native.assert_called_once_with(["/usr/bin/rpmkeys", "--import", str(directory.path / source["key_filename"])])
+            recorded = json.loads(directory.read("installation-keyring.json"))
+            self.assertTrue(recorded["imported_verified_distribution_key"])
+            self.assertEqual(source["key_sha256"], recorded["key_sha256"])
+        with tempfile.TemporaryDirectory() as name, TrustedDirectory(name, private=True) as directory:
+            with patch("rpm_packages.verify_installation_keyring", return_value=["a" * 40]), patch("rpm_packages.native_command") as native:
+                prepare_installation_keyring(source, [], directory)
+                native.assert_not_called()
+            self.assertFalse(json.loads(directory.read("installation-keyring.json"))["imported_verified_distribution_key"])
 
     def test_primary_key_inventory_excludes_subkey_fingerprints(self):
         output = "pub:::::::::\nfpr:::::::::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:\nsub:::::::::\nfpr:::::::::BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB:"

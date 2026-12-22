@@ -88,6 +88,23 @@ PY
         pds_security setup --profile "$profile" --json
     fi
     touch /var/lib/pds-security-ci/scap-ready
+    if [[ "$ID" == ubuntu || "$ID" == fedora ]]; then
+        container_ready=0
+        if [[ "$ID" == ubuntu ]]; then
+            apt-get install -y --no-install-recommends podman || container_ready=$?
+        else
+            /usr/bin/dnf install -y --setopt=gpgcheck=1 --setopt=localpkg_gpgcheck=1 podman || container_ready=$?
+        fi
+        image='docker.io/library/busybox@sha256:aa0fa572d0630601cc88d8f42cd617c4703cef2448bef4a1dbfdcd7c64c39e8a'
+        if [[ "$container_ready" -eq 0 ]] && /usr/bin/podman pull --quiet "$image" &&
+            [[ "$(/usr/bin/podman image inspect --format '{{.Digest}}' "$image")" == "${image##*@}" ]]; then
+            /usr/bin/podman --version
+            /usr/bin/podman image inspect --format '{{.Digest}}' "$image"
+            touch /var/lib/pds-security-ci/container-ready
+        else
+            printf 'PDS_NATIVE_CI: disposable container workload preparation incomplete\n'
+        fi
+    fi
     touch /etc/cloud/cloud-init.disabled
     printf 'PDS_NATIVE_CI: verified public OpenSCAP dependency and profile setup before NIC removal\n'
     /usr/bin/systemctl --no-block poweroff
@@ -121,7 +138,13 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
             printf 'PDS_NATIVE_CI: native OpenSCAP profile assessment incomplete\n'
         fi
         if [[ "$ID" == ubuntu || "$ID" == fedora ]]; then
-            if PDS_SECURITY_NATIVE_WORKLOAD_PROFILE=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v; then
+            if [[ -f /var/lib/pds-security-ci/container-ready ]]; then
+                if /bin/bash tests/security/run_linux_workload_fixture.sh; then
+                    printf 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values\n'
+                else
+                    printf 'PDS_NATIVE_CI: native container workload policy assessment incomplete\n'
+                fi
+            elif PDS_SECURITY_NATIVE_WORKLOAD_PROFILE=1 /usr/bin/python3 -E -s -B -m unittest discover -s tests/security -p test_unix_operations.py -v; then
                 printf 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values\n'
             else
                 printf 'PDS_NATIVE_CI: native workload policy assessment incomplete\n'

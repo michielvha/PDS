@@ -39,7 +39,7 @@ Each provider has its own assessed rule inventory and coverage. A native tool or
 
 ## Prepare and assess
 
-Run setup explicitly when preparing a host. An administrator may need to supply elevated privileges for the exact dependencies and protected machine scope. Setup accepts an optional local `--offline` directory or `-OfflineDirectory` with the exact source assets. The audit itself uses the prepared tools and records missing or unqualified coverage.
+Run setup explicitly when preparing a host. An administrator may need to supply elevated privileges for the exact dependencies and protected machine scope. Setup accepts an optional local `--offline` directory or `-OfflineDirectory` with the exact source assets. Explicit RPM setup can register the independently verified distribution publisher key with the native package manager when its installation keyring lacks that key. Package signature checking remains enabled. The audit itself uses the prepared tools and records missing or unqualified coverage.
 
 The Linux example uses a profile returned by discovery, an operator-selected private output directory, and a stable caller-owned host identifier. Use the same values for later assessments.
 

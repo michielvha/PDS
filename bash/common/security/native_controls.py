@@ -127,6 +127,7 @@ def ssh_evidence(controls, scope=None, *, config_path=Path("/etc/ssh/sshd_config
             raw, context_digest = read_ssh_effective(scope, config_path)
             for line in raw.splitlines():
                 key, _, value = line.partition(" ")
+                key = key.lower()
                 if key in SSH_SETTINGS.values():
                     values.setdefault(key, []).append(value.strip())
         except (PermissionError, FileNotFoundError):

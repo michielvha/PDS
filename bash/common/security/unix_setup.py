@@ -92,6 +92,7 @@ def prepare_rpm_packages(source, pins, tools, offline):
     with tools.create_run("rpm-" + uuid.uuid4().hex) as packages:
         identities = rpm_packages.qualify(source, pins, packages.path, offline)
         packages.write_new("identities.json", json.dumps(identities, indent=2).encode())
+        rpm_packages.prepare_installation_keyring(source, pins, packages)
         options = ["/usr/bin/dnf", "install", "-y", "--setopt=install_weak_deps=False", "--setopt=gpgcheck=1", "--setopt=localpkg_gpgcheck=1"]
         if offline is not None:
             options.extend(("--cacheonly", "--disablerepo=*"))

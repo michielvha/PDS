@@ -179,13 +179,22 @@ class UnixOperationTests(unittest.TestCase):
         from host_identity import current_host_binding
         from host_store import host_store_paths
         from profile_discovery import discover_profiles, local_host
-        from native_controls import read_linux_sysctl
         from reports import load_bound_report
+        from unix_actions import available_actions
+
+        def forwarding():
+            values = {}
+            for key in ("net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding"):
+                try:
+                    values[key] = (Path("/proc/sys") / key).read_text(encoding="ascii").strip()
+                except FileNotFoundError:
+                    values[key] = None
+            return values
 
         tools = Path(os.environ["PDS_SECURITY_TOOL_DIRECTORY"])
         offline = Path(os.environ["PDS_SECURITY_NATIVE_COMMAND_OFFLINE"])
         binding = current_host_binding(host_store_paths()["transactions"])
-        original = {key: read_linux_sysctl(key) for key in ("net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")}
+        original = forwarding()
         local = local_host("server", "workload-policy-fixture")
         profiles = [profile for profile in discover_profiles(local) if profile.get("role_advisories")]
         self.assertTrue(profiles)
@@ -209,7 +218,11 @@ class UnixOperationTests(unittest.TestCase):
                     self.assertFalse(choices[rule]["required"])
                     self.assertEqual(next(item["assessment"] for item in native["rules"] if item["id"] == rule), choices[rule]["assessment"])
                 self.assertEqual(selected - advisory, {check["id"] for check in choices.values() if check["required"]})
-                self.assertEqual(original, {key: read_linux_sysctl(key) for key in original})
+                plan = self.command("plan", "--report", report_path, "--output", self.root / (profile["role"] + "-plan.json"), "--json")
+                self.assertEqual(0, plan["exit_code"], plan)
+                if not available_actions(report["host"]):
+                    self.assertEqual(0, plan["data"]["actions"])
+                self.assertEqual(original, forwarding())
 
     @unittest.skipUnless(os.environ.get("PDS_SECURITY_NATIVE_ARCH") == "1" and os.geteuid() == 0, "requires a disposable native Arch runner")
     def test_generic_arch_profile_retains_native_and_advisory_inventories(self):

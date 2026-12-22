@@ -634,7 +634,7 @@ jobs:
             local log="$1" phase="${2:-isolated}"
             local -a network=(-nic none)
             if [[ "$phase" == provision ]]; then
-              network=(-nic user,model=virtio-net-pci,mac=52:54:00:ab:cd:01,ipv6=off)
+              network=(-nic "user,model=virtio-net-pci,mac=52:54:00:ab:cd:01,ipv6=off")
             fi
             # Some hosted kernels recreate the KVM device after guest shutdown.
             # Re-establish this job user's scoped device ACL for every boot.
@@ -666,9 +666,7 @@ jobs:
           boot_guest "$fixture/first-boot.log"
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: all typed kernel restoration fixtures complete'
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: completed public setup, assessment and local remediation eligibility fixture'
-          if [[ '${{ matrix.distribution }}' == ubuntu || '${{ matrix.distribution }}' == debian || '${{ matrix.distribution }}' == fedora || '${{ matrix.distribution }}' == rocky || '${{ matrix.distribution }}' == ol ]]; then
-            validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback'
-          fi
+          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independently completed approved public plan, apply, verification, drift and rollback'
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: prepared for independently restarted guest'
           boot_guest "$fixture/restarted-boot.log"
           validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration'
@@ -684,6 +682,8 @@ jobs:
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent'
             if [[ '${{ matrix.distribution }}' == ubuntu || '${{ matrix.distribution }}' == fedora ]]; then
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: observed connectivity on the disposable local container bridge before assessment'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified the same local container service after role-policy assessment'
             fi
           else
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles'
