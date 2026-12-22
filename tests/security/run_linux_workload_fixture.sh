@@ -32,7 +32,7 @@ probe() {
     result="$(/usr/bin/podman run --rm --pull=never --network "$network" "$image" wget -qO- "http://$address:8080/health")"
     [[ "$result" == pds-fixture ]]
 }
-for attempt in {1..20}; do
+for _ in {1..20}; do
     if probe; then break; fi
     sleep 1
 done

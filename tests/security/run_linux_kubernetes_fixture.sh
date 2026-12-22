@@ -36,7 +36,7 @@ curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
 printf '%s  %s\n' 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d' "$kind" | sha256sum --check --status
 chmod 0700 "$kind"
 "$kind" version
-if "$kind" get clusters | grep -Fxq "$cluster"; then exit 1; fi
+if "$kind" get clusters | grep -Fx "$cluster" >/dev/null; then exit 1; fi
 if docker container inspect "$node" >/dev/null 2>&1 || docker image inspect "$app_tag" >/dev/null 2>&1; then exit 1; fi
 
 docker pull --platform linux/amd64 "$node_image"
@@ -97,7 +97,7 @@ probe() {
     response="$(kubectl exec pds-client -- wget -qO- http://pds-service:8080/health)"
     [[ "$response" == pds-fixture ]]
 }
-for attempt in {1..20}; do
+for _ in {1..20}; do
     if probe; then break; fi
     sleep 1
 done

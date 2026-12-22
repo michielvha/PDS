@@ -65,6 +65,8 @@ if [[ -f /mnt/pds-security-ci/prepare-openscap && ! -f /var/lib/pds-security-ci/
         install -d -m 700 /var/lib/pds-security-ci/rpm-source-proof
         /usr/bin/python3 -E -s -B bash/common/security/rpm_packages.py /var/lib/pds-security-ci/rpm-source-proof
     fi
+    # The exact checked-in library is staged from the read-only payload.
+    # shellcheck disable=SC1091
     source bash/common/security/profiles.sh
     profile="linux-$ID-$actual_release-amd64-server"
     if ! pds_security setup --profile "$profile" --json; then
@@ -103,6 +105,20 @@ PY
             touch /var/lib/pds-security-ci/container-ready
         else
             printf 'PDS_NATIVE_CI: disposable container workload preparation incomplete\n'
+        fi
+    fi
+    if [[ "$ID" == fedora ]]; then
+        if /usr/bin/dnf install -y --setopt=gpgcheck=1 --setopt=localpkg_gpgcheck=1 wireguard-tools iproute iputils; then
+            /usr/bin/wg --version
+            touch /var/lib/pds-security-ci/vpn-ready
+        else
+            printf 'PDS_NATIVE_CI: disposable VPN workload preparation incomplete\n'
+        fi
+        if /usr/bin/dnf install -y --setopt=gpgcheck=1 --setopt=localpkg_gpgcheck=1 qemu-system-x86-core qemu-img curl; then
+            /usr/bin/qemu-system-x86_64 --version | head -n 1
+            touch /var/lib/pds-security-ci/virtualization-ready
+        else
+            printf 'PDS_NATIVE_CI: disposable virtualization workload preparation incomplete\n'
         fi
     fi
     touch /etc/cloud/cloud-init.disabled
@@ -148,6 +164,18 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
                 printf 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values\n'
             else
                 printf 'PDS_NATIVE_CI: native workload policy assessment incomplete\n'
+            fi
+        fi
+        if [[ "$ID" == fedora ]]; then
+            if [[ -f /var/lib/pds-security-ci/vpn-ready ]] && /bin/bash tests/security/run_linux_vpn_fixture.sh; then
+                printf 'PDS_NATIVE_CI: verified native VPN policy assessment with an actual connected peer\n'
+            else
+                printf 'PDS_NATIVE_CI: native VPN workload policy assessment incomplete\n'
+            fi
+            if [[ -f /var/lib/pds-security-ci/virtualization-ready ]] && /bin/bash tests/security/run_linux_virtualization_fixture.sh; then
+                printf 'PDS_NATIVE_CI: verified native virtualization policy assessment with a running nested VM\n'
+            else
+                printf 'PDS_NATIVE_CI: native virtualization workload policy assessment incomplete\n'
             fi
         fi
     elif [[ "$ID" == arch ]]; then

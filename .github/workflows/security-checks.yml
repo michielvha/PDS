@@ -318,8 +318,12 @@ jobs:
               /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_operations.py -v
           fi
           if [[ '${{ matrix.runner }}' == ubuntu-24.04 ]]; then
-            /bin/bash tests/security/run_linux_kubernetes_fixture.sh "$native_dir"
+            echo "PDS_SECURITY_NATIVE_FIXTURE=$native_dir" >> "$GITHUB_ENV"
           fi
+      - name: Verify the native Kubernetes workload policy with a real service
+        if: matrix.runner == 'ubuntu-24.04'
+        shell: bash
+        run: /bin/bash tests/security/run_linux_kubernetes_fixture.sh "$PDS_SECURITY_NATIVE_FIXTURE"
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})
@@ -518,6 +522,7 @@ jobs:
             algorithm: sha256
             checksum: 846574c8a97cd2d8dc1f231062d73107cc85cbbbda56335e264a46e3a6c8ab2f
             firmware: bios
+            resize: 12G
           - distribution: rocky
             release: '9'
             image: https://download.rockylinux.org/pub/rocky/9.9/images/x86_64/Rocky-9-GenericCloud-Base-9.9-20261112.0.x86_64.qcow2
@@ -579,6 +584,45 @@ jobs:
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
           printf '%s\n' "$EXPECTED_DISTRIBUTION" > "$fixture/payload/distribution"
           if [[ "$EXPECTED_DISTRIBUTION" != arch ]]; then touch "$fixture/payload/prepare-openscap"; fi
+          if [[ "$EXPECTED_DISTRIBUTION" == fedora ]]; then
+            mkdir "$fixture/payload/virtualization"
+            nested="$fixture/payload/virtualization"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 300 https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-generic-amd64-20261217-2695.qcow2 -o "$nested/base.qcow2"
+            printf '%s  %s\n' 'f06282cbd7cff52406d93e1bf205ec41c0d841bbac9664fc32044b148bb96033fff736655b5dff045f887927c41973ba7a697198af8ed6a6bca4ff38872f9ef9' "$nested/base.qcow2" | sha512sum --check --strict
+            test "$(qemu-img info --output=json "$nested/base.qcow2" | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" = qcow2
+            cat > "$fixture/virtualization-user-data" <<'NESTED_USER'
+          #cloud-config
+          users: []
+          disable_root: true
+          ssh_pwauth: false
+          write_files:
+            - path: /etc/systemd/system/pds-virtualization-fixture.service
+              permissions: '0644'
+              content: |
+                [Unit]
+                Description=Disposable PDS virtualization network fixture
+                After=network-online.target
+                Wants=network-online.target
+                [Service]
+                ExecStart=/usr/bin/python3 -m http.server 8080 --bind 192.0.2.2 --directory /var/lib/pds-virtualization-fixture
+          runcmd:
+            - [mkdir, -p, /var/lib/pds-virtualization-fixture]
+            - [sh, -ec, 'printf %s pds-fixture > /var/lib/pds-virtualization-fixture/health']
+            - [systemctl, daemon-reload]
+            - [systemctl, start, --no-block, pds-virtualization-fixture.service]
+          NESTED_USER
+            printf 'instance-id: pds-virtualization-fixture\nlocal-hostname: pds-virt-workload\n' > "$fixture/virtualization-meta-data"
+            cat > "$fixture/virtualization-network" <<'NESTED_NETWORK'
+          version: 2
+          ethernets:
+            pds-workload:
+              match:
+                macaddress: "52:54:00:ab:cd:02"
+              dhcp4: false
+              addresses: [192.0.2.2/30]
+          NESTED_NETWORK
+            cloud-localds --network-config="$fixture/virtualization-network" "$nested/seed.img" "$fixture/virtualization-user-data" "$fixture/virtualization-meta-data"
+          fi
           if [[ "$EXPECTED_DISTRIBUTION" == arch ]]; then
             sed 's/^After=cloud-final.service$/After=cloud-config.service/' tests/security/pds-security-ci.service > "$fixture/payload/pds-security-ci.service"
             install -m 0644 tests/security/pds-security-ci-failed.service "$fixture/payload/pds-security-ci-failed.service"
@@ -687,6 +731,14 @@ jobs:
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values'
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: observed connectivity on the disposable local container bridge before assessment'
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified the same local container service after role-policy assessment'
+            fi
+            if [[ '${{ matrix.distribution }}' == fedora ]]; then
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: observed an authenticated local WireGuard peer and tunnel reachability before assessment'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified the same local WireGuard tunnel after role-policy assessment'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native VPN policy assessment with an actual connected peer'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: observed connectivity to the disposable nested VM on its isolated bridge before assessment'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified the same nested VM bridge service after role-policy assessment'
+              validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native virtualization policy assessment with a running nested VM'
             fi
           else
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified Arch server and workstation generic native and Lynis built-in profiles'
