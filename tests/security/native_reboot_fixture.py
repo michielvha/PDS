@@ -86,10 +86,14 @@ def main():
     with TrustedDirectory(path, owner_uid=0, private=True) as directory:
         result = exercise(directory)
     if result == "reboot":
-        subprocess.run(["/usr/bin/systemctl", "--no-block", "reboot"], check=True)
+        # The guest is provisioned once. Stop the disposable guest so the
+        # hosted runner can independently boot the same disk again without
+        # running cloud-init a second time on its intentionally disconnected NIC.
+        Path("/etc/cloud/cloud-init.disabled").touch(mode=0o600, exist_ok=True)
+        print("PDS_NATIVE_CI: prepared for independently restarted guest", flush=True)
     else:
         print("PDS_NATIVE_CI: complete", flush=True)
-        subprocess.run(["/usr/bin/systemctl", "--no-block", "poweroff"], check=True)
+    subprocess.run(["/usr/bin/systemctl", "--no-block", "poweroff"], check=True)
 
 
 if __name__ == "__main__":

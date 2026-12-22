@@ -474,24 +474,33 @@ jobs:
         run: |
           set -euo pipefail
           fixture="$PDS_NATIVE_GUEST_FIXTURE"
-          if ! timeout --signal=TERM --kill-after=20s 16m qemu-system-x86_64 \
-            -accel kvm -cpu host -m 2048 -smp 2 \
-            -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \
-            -drive "file=$fixture/seed.img,if=virtio,format=raw,readonly=on" \
-            -drive "file=$fixture/payload.iso,media=cdrom,format=raw,readonly=on" \
-            -nic none -display none -serial "file:$fixture/serial.log" -monitor none; then
-            tail -n 100 "$fixture/serial.log" || true
-            exit 1
-          fi
-          tr -d '\r' < "$fixture/serial.log" > "$fixture/evidence.log"
-          grep -F 'PDS_NATIVE_CI:' "$fixture/evidence.log" || true
-          if ! grep -F 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete' "$fixture/evidence.log" ||
-            ! grep -F 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration' "$fixture/evidence.log" ||
-            ! grep -F 'PDS_NATIVE_CI: complete' "$fixture/evidence.log"; then
-            grep -E 'bash\[[0-9]+\]:|python3\[[0-9]+\]:|pds-security-ci\.service:' "$fixture/evidence.log" | tail -n 160 || true
-            tail -n 30 "$fixture/evidence.log"
-            exit 1
-          fi
+          boot_guest() {
+            local log="$1"
+            if ! timeout --signal=TERM --kill-after=20s 8m qemu-system-x86_64 \
+              -accel kvm -cpu host -m 2048 -smp 2 \
+              -drive "file=$fixture/guest.qcow2,if=virtio,format=qcow2" \
+              -drive "file=$fixture/seed.img,if=virtio,format=raw,readonly=on" \
+              -drive "file=$fixture/payload.iso,media=cdrom,format=raw,readonly=on" \
+              -nic none -display none -serial stdio -monitor none 2>&1 | tee "$log" | awk '/PDS_NATIVE_CI:/ {print; fflush()}'; then
+              grep -aE 'bash\[[0-9]+\]:|python3\[[0-9]+\]:|pds-security-ci\.service:|PDS_NATIVE_CI:' "$log" | tail -n 160 || true
+              tail -n 30 "$log" || true
+              return 1
+            fi
+          }
+          validate_evidence() {
+            local log="$1" marker="$2"
+            if ! grep -F "$marker" "$log"; then
+              grep -aE 'bash\[[0-9]+\]:|python3\[[0-9]+\]:|pds-security-ci\.service:' "$log" | tail -n 160 || true
+              tail -n 30 "$log"
+              return 1
+            fi
+          }
+          boot_guest "$fixture/first-boot.log"
+          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete'
+          validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: prepared for independently restarted guest'
+          boot_guest "$fixture/restarted-boot.log"
+          validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration'
+          validate_evidence "$fixture/restarted-boot.log" 'PDS_NATIVE_CI: complete'
 
   windows-native:
     name: Windows security fixtures (${{ matrix.runner }})
@@ -516,6 +525,22 @@ jobs:
           $operatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
           $expected = if ($env:RUNNER_OS -eq 'Windows' -and '${{ matrix.runner }}' -eq 'windows-2022') { '20348' } else { '26100' }
           if ($operatingSystem.BuildNumber -ne $expected) { throw 'Unexpected Windows build.' }
+      - name: Observe Windows nested VM capability without changing the runner
+        shell: pwsh
+        run: |
+          $processor = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop)
+          $computer = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+          $feature = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-Hypervisor -ErrorAction SilentlyContinue
+          $service = Get-Service -Name vmms -ErrorAction SilentlyContinue
+          [pscustomobject]@{
+            hypervisor_present = $computer.HypervisorPresent
+            virtualization_firmware_enabled = @($processor | Select-Object -ExpandProperty VirtualizationFirmwareEnabled -Unique)
+            second_level_address_translation = @($processor | Select-Object -ExpandProperty SecondLevelAddressTranslationExtensions -Unique)
+            vm_monitor_mode_extensions = @($processor | Select-Object -ExpandProperty VMMonitorModeExtensions -Unique)
+            hyper_v_feature = if ($feature) { [string]$feature.State } else { 'unavailable' }
+            hyper_v_service = if ($service) { [string]$service.Status } else { 'unavailable' }
+            native_vm_command = [bool](Get-Command Get-VM -ErrorAction SilentlyContinue)
+          } | ConvertTo-Json -Compress
       - uses: vhco-pro/pwsh-ci-action@c03922ad66d0e68bc8d63dcb1fff5ad82673b2f7 # v0.1.2
         with:
           module-manifest: pwsh/module/PDS.psm1

@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "publisher_metadata": "https://www.microsoft.com/en-au/download/details.aspx?id=55319",
+  "archives": [
+    {
+      "id": "microsoft-sct-25h2",
+      "release": "25H2",
+      "filename": "microsoft-sct-25h2.zip",
+      "publisher_filename": "Windows 11 v25H2 Security Baseline.zip",
+      "url": "https://download.microsoft.com/download/e99be2d2-e077-4986-a06b-6078051999dd/Windows%2011%20v25H2%20Security%20Baseline.zip",
+      "archive_bytes": 1247155,
+      "archive_sha256": "3517a53030a3e437c9fe00c04274d80965d3527a8eb0514520cba75023c376f7",
+      "archive_entries": 159,
+      "policy_member": "Windows 11 v25H2 Security Baseline/Documentation/MSFT-Win11-v25H2.PolicyRules",
+      "policy_bytes": 198835,
+      "policy_sha256": "1027a9b1fe08daef3496aa3f179afc61330ba908bfeeafbcb4cad1f39c2266f0",
+      "rule_count": 425,
+      "extension_count": 7,
+      "type_counts": {
+        "ComputerConfig": 330,
+        "UserConfig": 5,
+        "SecurityTemplate": 67,
+        "AuditSubcategory": 23,
+        "CSE-Machine": 6,
+        "CSE-User": 1
+      },
+      "policy_counts": {
+        "MSFT Internet Explorer 11 - Computer": 133,
+        "MSFT Internet Explorer 11 - User": 3,
+        "MSFT Windows 11 25H2 - BitLocker": 10,
+        "MSFT Windows 11 25H2 - Computer": 222,
+        "MSFT Windows 11 25H2 - Credential Guard": 8,
+        "MSFT Windows 11 25H2 - Defender Antivirus": 39,
+        "MSFT Windows 11 25H2 - Domain Security": 8,
+        "MSFT Windows 11 25H2 - User": 2
+      },
+      "section_counts": {
+        "Registry Values": 31,
+        "Privilege Rights": 23,
+        "System Access": 9,
+        "Service General Setting": 4
+      }
+    },
+    {
+      "id": "microsoft-sct-2022",
+      "release": "2022",
+      "filename": "microsoft-sct-2022.zip",
+      "publisher_filename": "Windows Server 2022 Security Baseline.zip",
+      "url": "https://download.microsoft.com/download/8/5/c/85c25433-a1b0-4ffa-9429-7e023e7da8d8/Windows%20Server%202022%20Security%20Baseline.zip",
+      "archive_bytes": 1312153,
+      "archive_sha256": "49590cc694626d171fc934fafea6494f13ecd3843086704b7a5b98355909b8e0",
+      "archive_entries": 167,
+      "policy_member": "Windows Server-2022-Security-Baseline-FINAL/Documentation/MSFT-WS2022-FINAL.PolicyRules",
+      "policy_bytes": 242077,
+      "policy_sha256": "6d1af5e1fd80c032379afe81b118264fe35978e389d2e2e630aedb082e47f549",
+      "rule_count": 477,
+      "extension_count": 8,
+      "type_counts": {
+        "ComputerConfig": 308,
+        "UserConfig": 3,
+        "SecurityTemplate": 114,
+        "AuditSubcategory": 52,
+        "CSE-Machine": 7,
+        "CSE-User": 1
+      },
+      "policy_counts": {
+        "MSFT Internet Explorer 11 - Computer": 132,
+        "MSFT Internet Explorer 11 - User": 3,
+        "MSFT Windows Server 2022 - Defender Antivirus": 24,
+        "MSFT Windows Server 2022 - Domain Controller": 159,
+        "MSFT Windows Server 2022 - Domain Controller Virtualization Based Security": 6,
+        "MSFT Windows Server 2022 - Domain Security": 7,
+        "MSFT Windows Server 2022 - Member Server": 140,
+        "MSFT Windows Server 2022 - Member Server Credential Guard": 6
+      },
+      "section_counts": {
+        "Registry Values": 59,
+        "Privilege Rights": 45,
+        "System Access": 9,
+        "Service General Setting": 1
+      }
+    },
+    {
+      "id": "microsoft-sct-2025",
+      "release": "2602",
+      "filename": "microsoft-sct-2025.zip",
+      "publisher_filename": "Windows Server 2025 Security Baseline - 2602.zip",
+      "url": "https://download.microsoft.com/download/e99be2d2-e077-4986-a06b-6078051999dd/Windows%20Server%202025%20Security%20Baseline%20-%202602.zip",
+      "archive_bytes": 1384114,
+      "archive_sha256": "a66dffbe2622c3c4dd70e44a7f2080f362fb2d6f9208c50678671cbb046a286f",
+      "archive_entries": 164,
+      "policy_member": "Windows Server 2025 Security Baseline - 2602/Documentation/MSFT-WS2025-v2602.PolicyRules",
+      "policy_bytes": 281535,
+      "policy_sha256": "0fc1619e1b4a3eb88e3268361566eb3e911fe0d714046b4d09e843e8dae495d5",
+      "rule_count": 564,
+      "extension_count": 8,
+      "type_counts": {
+        "ComputerConfig": 389,
+        "UserConfig": 3,
+        "SecurityTemplate": 118,
+        "AuditSubcategory": 54,
+        "CSE-Machine": 7,
+        "CSE-User": 1
+      },
+      "policy_counts": {
+        "MSFT Internet Explorer 11 - Computer": 133,
+        "MSFT Internet Explorer 11 - User": 3,
+        "MSFT Windows Server 2025 v2602 - Defender Antivirus": 27,
+        "MSFT Windows Server 2025 v2602 - Domain Controller": 196,
+        "MSFT Windows Server 2025 v2602 - Domain Controller Virtualization Based Security": 8,
+        "MSFT Windows Server 2025 v2602 - Domain Security": 8,
+        "MSFT Windows Server 2025 v2602 - Member Server": 181,
+        "MSFT Windows Server 2025 v2602 - Member Server Credential Guard": 8
+      },
+      "section_counts": {
+        "Registry Values": 62,
+        "Privilege Rights": 45,
+        "System Access": 10,
+        "Service General Setting": 1
+      }
+    }
+  ]
+}

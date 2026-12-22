@@ -8,6 +8,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Reports.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsManagement.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsPolicyTools.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsSctReference.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsAssessment.ps1')
     . (Join-Path $script:SecurityRoot 'Transactions.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
@@ -15,6 +16,58 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsRemediation.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsProcessAuditAction.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsInactivityAction.ps1')
+}
+
+Describe 'PDS Microsoft security baseline reference inventory' {
+    It 'retains exact control and extension identities and rejects duplicate or unsafe XML' {
+        $settings = '<ComputerConfig><Key>SOFTWARE\Policies\Fixture</Key><Value>Setting</Value><RegType>DWORD</RegType><RegData>1</RegData><SourceFile>fixture.pol</SourceFile><PolicyName>Fixture Machine</PolicyName></ComputerConfig>'
+        $extension = '<CSE-Machine><GUID>{00000000-0000-0000-0000-000000000001}</GUID><Name>Fixture Extension</Name></CSE-Machine>'
+        $raw = [Text.Encoding]::UTF8.GetBytes("<PolicyRules>$settings$extension</PolicyRules>")
+        $pin = [pscustomobject]@{
+            release = 'fixture'; archive_sha256 = 'a' * 64; policy_bytes = $raw.Length; policy_sha256 = Get-PdsSecurityByteDigest -Content $raw
+            rule_count = 1; extension_count = 1; type_counts = [pscustomobject]@{ ComputerConfig = 1; 'CSE-Machine' = 1 }; policy_counts = [pscustomobject]@{ 'Fixture Machine' = 1 }; section_counts = [pscustomobject]@{}
+        }
+        $inventory = ConvertFrom-PdsSecurityMicrosoftPolicyRuleSet -Content $raw -Pin $pin
+        $inventory.rules.Count | Should -Be 1
+        $inventory.rules[0].scope | Should -Be 'machine'
+        $inventory.rules[0].id | Should -Match '^sct-[a-f0-9]{64}$'
+        $inventory.extensions.Count | Should -Be 1
+        foreach ($invalid in @("<PolicyRules>$settings$settings$extension</PolicyRules>", '<!DOCTYPE PolicyRules [<!ENTITY fixture "data">]><PolicyRules>&fixture;</PolicyRules>')) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($invalid)
+            $pin.policy_bytes = $bytes.Length
+            $pin.policy_sha256 = Get-PdsSecurityByteDigest -Content $bytes
+            { ConvertFrom-PdsSecurityMicrosoftPolicyRuleSet -Content $bytes -Pin $pin } | Should -Throw
+        }
+    }
+
+    It 'verifies and reuses the three publisher reference archives without changing native host state' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
+        $initial = Get-PdsSecurityWindowsControlEvidence
+        $parent = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        $online = $null
+        $offline = $null
+        try {
+            $online = New-PdsSecurityRunDirectory -Directory $parent -Name 'sct-reference-online'
+            $offline = New-PdsSecurityRunDirectory -Directory $parent -Name 'sct-reference-offline'
+            foreach ($id in @('microsoft-sct-25h2', 'microsoft-sct-2022', 'microsoft-sct-2025')) {
+                $pin = Get-PdsSecurityMicrosoftBaselinePin -Id $id
+                $null = Initialize-PdsSecurityMicrosoftBaselineReference -Pin $pin -Directory $online -WhatIf
+                Test-Path -LiteralPath (Join-Path $online.Path $pin.filename) | Should -BeFalse
+                $reference = Initialize-PdsSecurityMicrosoftBaselineReference -Pin $pin -Directory $online -Confirm:$false
+                $reference.rules.Count | Should -Be $pin.rule_count
+                $reference.extensions.Count | Should -Be $pin.extension_count
+                @($reference.rules.id | Sort-Object -Unique).Count | Should -Be $pin.rule_count
+                $copy = Initialize-PdsSecurityMicrosoftBaselineReference -Pin $pin -Directory $offline -OfflineDirectory $online.Path -Confirm:$false
+                ($copy.rules.id -join ',') | Should -BeExactly ($reference.rules.id -join ',')
+                Write-Host "Verified $id with $($reference.rules.Count) reference settings and $($reference.extensions.Count) extension records."
+            }
+        }
+        finally {
+            foreach ($directory in @($offline, $online, $parent)) {
+                if ($directory) { Close-PdsSecurityDirectory -Directory $directory }
+            }
+        }
+        (Get-PdsSecurityWindowsControlEvidence).native | ConvertTo-Json -Depth 20 -Compress | Should -BeExactly ($initial.native | ConvertTo-Json -Depth 20 -Compress)
+    }
 }
 
 Describe 'PDS independent Windows control assessment' {
