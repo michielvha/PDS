@@ -12,6 +12,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'Transactions.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsOperations.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsProcessAuditAction.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -890,6 +891,12 @@ Describe 'PDS native local policy backup evidence' {
                 }
                 finally { Close-PdsSecurityDirectory -Directory $backup }
                 { Export-PdsSecurityLocalPolicyEvidence -Source $tool -Destination $output -Confirm:$false } | Should -Throw
+                $localEvidence = Get-PdsSecurityLocalPolicyControlEvidence -Directory $output
+                $localEvidence.ownership | Should -Be 'unknown'
+                @('observed', 'unavailable') | Should -Contain $localEvidence.process_creation.status
+                @('observed', 'unavailable') | Should -Contain $localEvidence.inactivity.status
+                if ($localEvidence.process_creation.status -eq 'observed') { @(0, 1, 2, 3, 4) | Should -Contain $localEvidence.process_creation.flags }
+                Write-Information "Verified native local policy control evidence: process audit $($localEvidence.process_creation.status), inactivity $($localEvidence.inactivity.status)." -InformationAction Continue
                 $after = Get-PdsSecurityWindowsControlEvidence
                 ($after.native | ConvertTo-Json -Depth 10 -Compress) | Should -BeExactly ($before.native | ConvertTo-Json -Depth 10 -Compress)
                 Write-Information "Verified private native local policy export with $($result.artifacts.Count) independently hashed files." -InformationAction Continue
@@ -1133,5 +1140,109 @@ Describe 'PDS public Windows operation argument contract' {
         $LASTEXITCODE | Should -Be 2
         $auditResult = ($audit -join "`n") | ConvertFrom-Json -ErrorAction Stop
         $auditResult.status | Should -Be 'unsupported'
+    }
+}
+
+Describe 'PDS individually reversible Windows process creation audit' {
+    It 'refuses uncertain local policy ownership and masks that cannot be exactly restored' {
+        $fixture = [pscustomobject]@{ present = $true; value = 2; metadata = [pscustomobject]@{ ownership = 'unknown'; policy_binding = $null } }
+        $adapter = New-PdsSecurityProcessCreationAdapter -ReadSnapshot ({ $fixture }.GetNewClosure())
+        { Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter } | Should -Throw
+        $fixture.metadata.ownership = 'local'
+        $fixture.metadata.policy_binding = 'a' * 64
+        $fixture.value = 0
+        { Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter } | Should -Throw
+        $fixture.value = 2
+        $action = Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter
+        $action.controls | Should -Contain 'windows.process-creation-audit'
+        $action.before.value | Should -Be 2
+        (& ($adapter.RecognizeInterrupted) $action 'fixture' $fixture) | Should -BeFalse
+    }
+
+    It 'enables native successful process creation audit and restores the exact disposable fixture and original mask' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
+        $original = Get-PdsSecurityProcessCreationAuditMask
+        if ($original -notin @(1, 2, 3, 4)) {
+            Set-ItResult -Skipped -Because 'The native audit mask has no exactly restorable representation.'
+            return
+        }
+        $management = Get-PdsSecurityWindowsManagementEvidence
+        if ($management.domain_join -notin @('workgroup', 'unjoined') -or $management.mdm -eq 'registered') {
+            Set-ItResult -Skipped -Because 'The disposable Windows fixture has a management ownership conflict.'
+            return
+        }
+        $fixtureBefore = if ($original -band 2) { 2 } else { 4 }
+        $fixtureAfter = if ($fixtureBefore -eq 4) { 1 } else { $fixtureBefore -bor 1 }
+        $parent = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try { $directory = New-PdsSecurityRunDirectory -Directory $parent -Name 'native-process-audit-transaction' }
+        finally { Close-PdsSecurityDirectory -Directory $parent }
+        $handle = $null
+        try {
+            # The known local ownership record is a fixture-only precondition on
+            # a hosted disposable OS. Actual production ownership remains unknown.
+            if ($original -ne $fixtureBefore) { [Pds.Security.NativeAuditPolicy]::RestoreProcessCreationSuccess($original, [uint32]$fixtureBefore) }
+            (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $fixtureBefore
+            $metadata = [pscustomobject]@{ ownership = 'local'; policy_binding = 'a' * 64; scope = 'disposable-native-fixture' }
+            $snapshot = { [pscustomobject]@{ present = $true; value = [Pds.Security.NativeAuditPolicy]::ReadProcessCreationFlags(); metadata = $metadata } }.GetNewClosure()
+            $adapter = New-PdsSecurityProcessCreationAdapter -ReadSnapshot $snapshot
+            $action = Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter
+            Write-PdsSecurityArtifact -Directory $directory -Name 'fixture-operation.lock' -Content ([byte[]]@())
+            $handle = [Pds.Security.NativePath]::OpenInput((Join-Path $directory.Path 'fixture-operation.lock'), $true)
+            $digest = 'a' * 64
+            $context = [pscustomobject]@{
+                host_binding = $digest; scope = [pscustomobject]@{ kind = 'machine'; principal = $null; privilege = 'elevated' }
+                policy = [pscustomobject]@{ id = 'process-audit-fixture'; revision = '1'; digest = $digest }; report_id = 'fixture-report'; report_digest = $digest
+                tools = @([pscustomobject]@{ id = 'pds'; version = '1'; content_digest = $digest })
+            }
+            $store = Get-PdsSecurityTransactionStoreInternal -Directory $directory -LockHandle $handle -Context ({ $context }.GetNewClosure()) -AdapterFor ({ $adapter }.GetNewClosure())
+            $plan = [pscustomobject]@{
+                schema_version = 1; plan_id = 'process-creation-fixture'; created_at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                host_binding = $context.host_binding; scope = $context.scope; policy = $context.policy; report_id = $context.report_id; report_digest = $context.report_digest
+                tools = $context.tools; actions = @($action)
+            }
+            $approval = Register-PdsSecurityPlanInternal -Store $store -Plan $plan
+            { Invoke-PdsSecurityPlanInternal -Store $store -PlanId $plan.plan_id -ApprovedDigest ('b' * 64) -Confirm:$false } | Should -Throw
+            Invoke-PdsSecurityPlanInternal -Store $store -PlanId $plan.plan_id -ApprovedDigest $approval -WhatIf | Out-Null
+            (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $fixtureBefore
+            $transaction = Invoke-PdsSecurityPlanInternal -Store $store -PlanId $plan.plan_id -ApprovedDigest $approval -Confirm:$false
+            $transaction.state | Should -Be 'verified'
+            try {
+                (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $fixtureAfter
+                $auditpol = Join-Path ([Environment]::GetFolderPath('System')) 'auditpol.exe'
+                $auditPath = Join-Path $directory.Path 'verified-audit.csv'
+                & $auditpol /backup "/file:$auditPath" | Out-Null
+                $LASTEXITCODE | Should -Be 0
+                $row = @(Import-Csv -LiteralPath $auditPath | Where-Object { $_.'Policy Target' -eq 'System' -and $_.'Subcategory GUID' -eq '{0CCE922B-69AE-11D9-BED3-505054503030}' })
+                $row.Count | Should -Be 1
+                ([int]$row[0].'Setting Value' -band 3) | Should -Be ($fixtureAfter -band 3)
+                (Invoke-PdsSecurityPlanInternal -Store $store -PlanId $plan.plan_id -ApprovedDigest $approval -Confirm:$false).transaction_id | Should -BeExactly $transaction.transaction_id
+            }
+            finally { (Undo-PdsSecurityPlanInternal -Store $store -TransactionId $transaction.transaction_id -Confirm:$false).state | Should -Be 'rolled_back' }
+            (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $fixtureBefore
+        }
+        finally {
+            if ($handle) { $handle.Dispose() }
+            Close-PdsSecurityDirectory -Directory $directory
+            $current = Get-PdsSecurityProcessCreationAuditMask
+            try {
+                if ($original -eq $fixtureAfter -and $current -eq $fixtureBefore) {
+                    [Pds.Security.NativeAuditPolicy]::EnableProcessCreationSuccess([uint32]$fixtureBefore)
+                }
+                elseif ($original -eq $fixtureBefore -and $current -eq $fixtureAfter) {
+                    [Pds.Security.NativeAuditPolicy]::RestoreProcessCreationSuccess([uint32]$fixtureAfter, $original)
+                }
+            }
+            catch { Write-Verbose 'The disposable fixture will independently attempt its original audit settings.' }
+            $current = Get-PdsSecurityProcessCreationAuditMask
+            if ($current -ne $original -and $current -in @(0, $fixtureBefore, $fixtureAfter)) {
+                # Independent fixture cleanup only: restore the originally observed
+                # two flags for this exact subcategory on the hosted disposable VM.
+                $auditpol = Join-Path ([Environment]::GetFolderPath('System')) 'auditpol.exe'
+                $success = if ($original -band 1) { 'enable' } else { 'disable' }
+                $failure = if ($original -band 2) { 'enable' } else { 'disable' }
+                & $auditpol /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' "/success:$success" "/failure:$failure" | Out-Null
+                $LASTEXITCODE | Should -Be 0
+            }
+            (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $original
+        }
     }
 }
