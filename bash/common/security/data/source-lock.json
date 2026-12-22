@@ -42,6 +42,22 @@
       "filename": "jq-windows-amd64.exe"
     },
     {
+      "id": "mscp-python-macos-arm64",
+      "source": "github-release",
+      "repository": "astral-sh/python-build-standalone",
+      "release": "20261215",
+      "sha256": "1484d8e95022ead98930a7adb668a33f318c23e99ac148b416d8b9c31f37fcd9",
+      "filename": "cpython-3.14.11+{version}-aarch64-apple-darwin-install_only.tar.gz"
+    },
+    {
+      "id": "mscp-python-macos-x64",
+      "source": "github-release",
+      "repository": "astral-sh/python-build-standalone",
+      "release": "20261215",
+      "sha256": "addf05290dabf0e21a07d7e623529e5beda6df65d1e7b8d3118a04e5862be4c4",
+      "filename": "cpython-3.14.11+{version}-x86_64-apple-darwin-install_only.tar.gz"
+    },
+    {
       "id": "complianceascode",
       "source": "github-release",
       "repository": "ComplianceAsCode/content",

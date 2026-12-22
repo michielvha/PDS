@@ -14,10 +14,10 @@ from artifacts import TrustedDirectory, verify_source_tree
 from dependencies import load_release_manifest
 from mscp_bundle import MAX_TREE_BYTES, read_bundle
 from mscp_generator import generate
+from mscp_interpreter import PYTHON_VERSION
 from profile_discovery import discover_profiles
 
 
-PYTHON_VERSION = "3.14.11"
 MAX_WHEEL_BYTES = 128 * 1024 * 1024
 DATA = Path(__file__).absolute().parent / "data"
 PIN = re.compile(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9.+!-]+)")
@@ -71,8 +71,8 @@ def verify_wheels(directory, pins, destination=None):
 
 def python_command(executable, arguments, directory, *, input_data=None):
     environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C", "HOME": str(directory),
-                   "TMPDIR": str(directory), "PIP_CONFIG_FILE": "/dev/null", "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
-    result = subprocess.run([executable, "-I", *arguments], env=environment, cwd=directory,
+                   "TMPDIR": str(directory), "PIP_CONFIG_FILE": "/dev/null", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    result = subprocess.run([executable, "-I", "-B", *arguments], env=environment, cwd=directory,
                             capture_output=True, input=input_data, timeout=360, check=False, umask=0o077)
     if result.returncode:
         raise ValueError(f"Pinned mSCP Python operation failed (exit {result.returncode}): {result.stderr.decode(errors='replace').strip()[-500:]}")

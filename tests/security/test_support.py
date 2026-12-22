@@ -669,6 +669,46 @@ class ReleasePinTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verified Git tree"):
             mscp_bundle.read_bundle(fixture("../../outside"), "mscp-27", self.offline)
 
+    def test_private_mscp_python_archive_links_are_materialized_only_to_regular_local_targets(self):
+        import mscp_interpreter
+
+        def build_archive(link_target, *, duplicate=False):
+            output = io.BytesIO()
+            with tarfile.open(fileobj=output, mode="w:gz") as archive:
+                for name in ("python", "python/bin"):
+                    directory = tarfile.TarInfo(name)
+                    directory.type = tarfile.DIRTYPE
+                    archive.addfile(directory)
+                content = b"private fixture interpreter"
+                executable = tarfile.TarInfo("python/bin/python3.14")
+                executable.mode = 0o755
+                executable.size = len(content)
+                archive.addfile(executable, io.BytesIO(content))
+                alias = tarfile.TarInfo("python/bin/python3")
+                alias.type = tarfile.SYMTYPE
+                alias.linkname = link_target
+                archive.addfile(alias)
+                if duplicate:
+                    executable.name = "python/bin/Python3.14"
+                    archive.addfile(executable, io.BytesIO(content))
+            return output.getvalue()
+
+        for target, duplicate in (("python3.14", False), ("../outside", False), ("missing", False), ("python3.14", True)):
+            with self.subTest(target=target, duplicate=duplicate):
+                raw = build_archive(target, duplicate=duplicate)
+                pin = self.dependencies.ReleaseAsset(id="mscp-python-macos-arm64", repository="astral-sh/python-build-standalone",
+                                                     release="20261215", sha256=hashlib.sha256(raw).hexdigest(),
+                                                     filename="cpython-3.14.11+{version}-aarch64-apple-darwin-install_only.tar.gz", source="github-release")
+                self.assertIn("%2B", pin.url)
+                (self.offline / pin.asset_name).write_bytes(raw)
+                if target == "python3.14" and not duplicate:
+                    bundle = mscp_interpreter.read_bundle(pin, self.offline)
+                    self.assertEqual(bundle["files"][("bin", "python3.14")], bundle["files"][("bin", "python3")])
+                    self.assertTrue(bundle["files"][("bin", "python3")][1])
+                else:
+                    with self.assertRaises(ValueError):
+                        mscp_interpreter.read_bundle(pin, self.offline)
+
     def test_mscp_wheel_lock_verifies_exact_version_and_bytes_before_offline_staging(self):
         import mscp_python
         from artifacts import TrustedDirectory

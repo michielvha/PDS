@@ -24,6 +24,9 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertEqual("matrix.system == 'Darwin'", mscp["if"])
         self.assertIn("mscp_bundle.py", mscp["run"])
         self.assertIn("--offline", mscp["run"])
+        mscp_runtime = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Verify the architecture-matched private mSCP Python runtime")
+        self.assertIn("mscp_interpreter.py", mscp_runtime["run"])
+        self.assertIn("--offline", mscp_runtime["run"])
         mscp_python = next(step for step in workflow["jobs"]["unix-native"]["steps"] if step.get("name") == "Verify the native mSCP Python dependency and baseline inventory")
         self.assertIn("mscp_python.py", mscp_python["run"])
         self.assertIn("--offline", mscp_python["run"])
@@ -54,8 +57,20 @@ class SecurityWorkflowTests(unittest.TestCase):
         self.assertEqual({"windows-2022", "windows-2025"}, set(windows))
         native_check = next(step for step in workflow["jobs"]["windows-native"]["steps"] if step.get("uses", "").startswith("vhco-pro/pwsh-ci-action@"))
         self.assertEqual("pwsh/tests/SecurityCompliance.Tests.ps1", native_check["with"]["tests"])
-        for job in workflow["jobs"].values():
+        vm_probe = workflow["jobs"]["linux-vm-capability"]
+        self.assertEqual({"ubuntu-24.04", "ubuntu-24.04-arm"}, set(vm_probe["strategy"]["matrix"]["runner"]))
+        self.assertFalse(any(step.get("uses", "").startswith("actions/checkout@") for step in vm_probe["steps"]))
+        guests = workflow["jobs"]["debian-native-guest"]
+        self.assertEqual({"12", "13"}, {case["release"] for case in guests["strategy"]["matrix"]["include"]})
+        for case in guests["strategy"]["matrix"]["include"]:
+            self.assertRegex(case["sha512"], r"^[a-f0-9]{128}$")
+        boot = next(step for step in guests["steps"] if step.get("name", "").startswith("Boot the exact isolated guest"))
+        self.assertIn("-nic none", boot["run"])
+        self.assertIn("readonly=on", boot["run"])
+        for name, job in workflow["jobs"].items():
             self.assertIn("timeout-minutes", job)
+            if name == "linux-vm-capability":
+                continue
             checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
             self.assertFalse(checkout["with"]["persist-credentials"])
 

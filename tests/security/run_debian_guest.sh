@@ -1,6 +1,7 @@
 #!/bin/bash
 # Invoked by systemd exclusively inside the network-isolated hosted CI guest.
 set -euo pipefail
+umask 077
 
 case "$(systemd-detect-virt --vm)" in
     kvm|qemu) ;;
@@ -20,7 +21,7 @@ touch /run/pds-security-ci/disposable
 export PDS_SECURITY_DISPOSABLE_GUEST=1
 if [[ ! -d /var/lib/pds-security-ci/source ]]; then
     install -d -m 700 /var/lib/pds-security-ci/source
-    tar -xf /mnt/pds-security-ci/source.tar -C /var/lib/pds-security-ci/source
+    tar --no-same-owner --no-same-permissions -xf /mnt/pds-security-ci/source.tar -C /var/lib/pds-security-ci/source
 fi
 cd /var/lib/pds-security-ci/source
 if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then

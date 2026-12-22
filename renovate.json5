@@ -102,6 +102,12 @@
       "groupName": "PDS jq security release assets"
     },
     {
+      "matchPackageNames": ["astral-sh/python-build-standalone"],
+      "matchDatasources": ["github-release-attachments"],
+      "versioning": "regex:^(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})$",
+      "groupName": "PDS macOS private Python release assets"
+    },
+    {
       "matchPackageNames": [
         "scipag/HardeningKitty"
       ],

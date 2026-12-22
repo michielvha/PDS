@@ -119,19 +119,24 @@ jobs:
           /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "mscp-$EXPECTED_RELEASE" "$fixture_dir"
           /usr/bin/python3 -E -s -B bash/common/security/mscp_bundle.py "mscp-$EXPECTED_RELEASE" "$offline_dir" --offline "$fixture_dir"
           echo "PDS_MSCP_SOURCE_DIRECTORY=$offline_dir" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: mscp-python
+      - name: Verify the architecture-matched private mSCP Python runtime
         if: matrix.system == 'Darwin'
-        with:
-          python-version: '3.14.11'
-          architecture: ${{ matrix.architecture == 'arm64' && 'arm64' || 'x64' }}
-          check-latest: false
+        shell: bash
+        run: |
+          runtime_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-runtime.XXXXXX")"
+          runtime_dir="$(cd "$runtime_dir" && pwd -P)"
+          offline_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-runtime-offline.XXXXXX")"
+          offline_dir="$(cd "$offline_dir" && pwd -P)"
+          /usr/bin/python3 -E -s -B bash/common/security/mscp_interpreter.py "$runtime_dir"
+          interpreter="$(/usr/bin/python3 -E -s -B bash/common/security/mscp_interpreter.py "$offline_dir" --offline "$runtime_dir")"
+          "$interpreter" -I -B --version
+          echo "PDS_MSCP_PYTHON=$interpreter" >> "$GITHUB_ENV"
+          echo "PDS_MSCP_RUNTIME_DIRECTORY=$offline_dir" >> "$GITHUB_ENV"
       - name: Verify the native mSCP Python dependency and baseline inventory
         if: matrix.system == 'Darwin'
         shell: bash
         env:
           EXPECTED_RELEASE: ${{ matrix.release }}
-          PDS_MSCP_PYTHON: ${{ steps.mscp-python.outputs.python-path }}
         run: |
           fixture_dir="$(mktemp -d "$RUNNER_TEMP/pds-mscp-python.XXXXXX")"
           fixture_dir="$(cd "$fixture_dir" && pwd -P)"
@@ -142,6 +147,7 @@ jobs:
           cmp "$fixture_dir/inventory.json" "$offline_dir/inventory.json"
           cmp "$fixture_dir/generated/upstream-compliance.sh" "$offline_dir/generated/upstream-compliance.sh"
           cmp "$fixture_dir/generated/generated-inventory.json" "$offline_dir/generated/generated-inventory.json"
+          /usr/bin/python3 -E -s -B bash/common/security/mscp_interpreter.py "$PDS_MSCP_RUNTIME_DIRECTORY" --verify
           native_dir="$(sudo mktemp -d /private/tmp/pds-mscp-check.XXXXXX)"
           sudo mkdir -m 0700 "$native_dir/input" "$native_dir/output"
           sudo mkdir -p "$native_dir/bash/common/security/data" "$native_dir/tests/security"
@@ -406,7 +412,7 @@ jobs:
           printf '%s  %s\n' "$IMAGE_SHA512" "$fixture/base.qcow2" | sha512sum --check --strict
           qemu-img create -f qcow2 -F qcow2 -b "$fixture/base.qcow2" "$fixture/guest.qcow2" 8G
           mkdir "$fixture/payload"
-          git archive HEAD bash/common/security tests/security > "$fixture/payload/source.tar"
+          git -c tar.umask=0022 archive HEAD bash/common/security tests/security > "$fixture/payload/source.tar"
           printf '%s\n' "$EXPECTED_RELEASE" > "$fixture/payload/release"
           genisoimage -quiet -V PDS_TEST -J -R -o "$fixture/payload.iso" "$fixture/payload"
           cat > "$fixture/user-data" <<'CLOUD'
@@ -461,11 +467,12 @@ jobs:
             exit 1
           fi
           tr -d '\r' < "$fixture/serial.log" > "$fixture/evidence.log"
-          grep -F 'PDS_NATIVE_CI:' "$fixture/evidence.log"
+          grep -F 'PDS_NATIVE_CI:' "$fixture/evidence.log" || true
           if ! grep -F 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete' "$fixture/evidence.log" ||
             ! grep -F 'PDS_NATIVE_CI: observed a distinct boot, persistent readback, rollback and original-state restoration' "$fixture/evidence.log" ||
             ! grep -F 'PDS_NATIVE_CI: complete' "$fixture/evidence.log"; then
-            tail -n 100 "$fixture/evidence.log"
+            grep -E 'bash\[[0-9]+\]:|python3\[[0-9]+\]:|pds-security-ci\.service:' "$fixture/evidence.log" | tail -n 160 || true
+            tail -n 30 "$fixture/evidence.log"
             exit 1
           fi
 

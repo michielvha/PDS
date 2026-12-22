@@ -16,6 +16,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from artifacts import TrustedDirectory
@@ -23,6 +24,7 @@ from artifacts import TrustedDirectory
 
 MAX_ASSET_BYTES = 512 * 1024 * 1024
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+SAFE_ASSET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
@@ -61,7 +63,7 @@ class ReleaseAsset:
                 raise ValueError("Invalid pinned Git source archive identity")
         elif self.commit or self.source_path or self.blob or self.authenticode_sha256:
             raise ValueError("Unexpected Git file identity on a release asset")
-        if not SAFE_ID.fullmatch(self.asset_name):
+        if not SAFE_ASSET.fullmatch(self.asset_name):
             raise ValueError("Invalid upstream asset filename")
 
     @property
@@ -77,7 +79,7 @@ class ReleaseAsset:
             return f"https://codeload.github.com/{self.repository}/tar.gz/{self.commit}"
         if self.source == "cisofy-release":
             return f"https://downloads.cisofy.com/lynis/{self.asset_name}"
-        return f"https://github.com/{self.repository}/releases/download/{self.release}/{self.asset_name}"
+        return f"https://github.com/{self.repository}/releases/download/{self.release}/{quote(self.asset_name)}"
 
     def verify(self, content):
         if len(content) > MAX_ASSET_BYTES:
