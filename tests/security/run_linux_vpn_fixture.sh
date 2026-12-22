@@ -50,22 +50,23 @@ namespace_owned=1
 underlay_owned=1
 /usr/sbin/ip addr add 192.0.2.1/30 dev "$underlay_host"
 /usr/sbin/ip link set "$underlay_host" up
-/usr/sbin/ip -n "$namespace" addr add 192.0.2.2/30 dev "$underlay_peer"
-/usr/sbin/ip -n "$namespace" link set "$underlay_peer" up
-/usr/sbin/ip -n "$namespace" link set lo up
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/sbin/ip addr add 192.0.2.2/30 dev "$underlay_peer"
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/sbin/ip link set "$underlay_peer" up
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/sbin/ip link set lo up
 
 /usr/sbin/ip link add "$tunnel_host" type wireguard
 tunnel_owned=1
-/usr/sbin/ip -n "$namespace" link add "$tunnel_peer" type wireguard
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/sbin/ip link add "$tunnel_peer" type wireguard
 /usr/bin/wg set "$tunnel_host" private-key "$keys/host.key" listen-port 51820 peer "$peer_public" allowed-ips 198.18.0.2/32
-/usr/sbin/ip netns exec "$namespace" /usr/bin/wg set "$tunnel_peer" private-key "$keys/peer.key" peer "$host_public" allowed-ips 198.18.0.1/32 endpoint 192.0.2.1:51820
+# Enter only the owned network namespace; do not remount sysfs under SELinux.
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/bin/wg set "$tunnel_peer" private-key "$keys/peer.key" peer "$host_public" allowed-ips 198.18.0.1/32 endpoint 192.0.2.1:51820
 /usr/sbin/ip addr add 198.18.0.1/30 dev "$tunnel_host"
 /usr/sbin/ip link set "$tunnel_host" up
-/usr/sbin/ip -n "$namespace" addr add 198.18.0.2/30 dev "$tunnel_peer"
-/usr/sbin/ip -n "$namespace" link set "$tunnel_peer" up
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/sbin/ip addr add 198.18.0.2/30 dev "$tunnel_peer"
+/usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/sbin/ip link set "$tunnel_peer" up
 
 probe() {
-    /usr/sbin/ip netns exec "$namespace" /usr/bin/ping -n -c 1 -W 2 198.18.0.1 >/dev/null || return 1
+    /usr/bin/nsenter --net="/run/netns/$namespace" -- /usr/bin/ping -n -c 1 -W 2 198.18.0.1 >/dev/null || return 1
     /usr/bin/wg show "$tunnel_host" latest-handshakes | awk -v peer="$peer_public" '$1 == peer && $2 > 0 {ok=1} END {exit !ok}'
 }
 for _ in {1..10}; do
