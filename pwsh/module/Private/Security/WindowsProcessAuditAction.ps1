@@ -8,13 +8,52 @@ function Get-PdsSecurityProcessCreationSnapshot {
     }
 }
 
+function Invoke-PdsSecurityProcessCreationAuditPol {
+    [CmdletBinding(SupportsShouldProcess)]
+    param ([ValidateRange(1, 4)][int]$Expected, [ValidateRange(1, 4)][int]$Target, [switch]$PreserveFailure)
+    if ((Get-PdsSecurityProcessCreationAuditMask) -ne $Expected) { throw 'The process creation audit options changed.' }
+    if ($Expected -eq $Target) { return }
+    if ($PreserveFailure -and ($Target -band 2) -ne ($Expected -band 2)) { throw 'The approved action cannot change failure auditing.' }
+    if (-not $PSCmdlet.ShouldProcess('Process Creation audit policy', 'Apply the exact approved audit options')) { return }
+    $auditpol = Join-Path ([Environment]::GetFolderPath('System')) 'auditpol.exe'
+    Assert-PdsSecurityTrustedAcl -Path $auditpol -AdministratorOnly
+    if ((Get-Item -LiteralPath $auditpol -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The native audit policy tool is a reparse point.' }
+    $success = if ($Target -band 1) { 'enable' } else { 'disable' }
+    $arguments = @('/set', '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}', "/success:$success")
+    if (-not $PreserveFailure) {
+        $failure = if ($Target -band 2) { 'enable' } else { 'disable' }
+        $arguments += "/failure:$failure"
+    }
+    & $auditpol @arguments | Out-Null
+    if ($LASTEXITCODE -ne 0 -or (Get-PdsSecurityProcessCreationAuditMask) -ne $Target) { throw 'The native process creation audit option change did not verify.' }
+}
+
+function Enable-PdsSecurityProcessCreationSuccess {
+    [CmdletBinding(SupportsShouldProcess)]
+    param ([ValidateRange(1, 4)][int]$Original)
+    $expected = if ($Original -eq 4) { 1 } else { $Original -bor 1 }
+    if ($PSCmdlet.ShouldProcess('Process Creation audit policy', 'Enable successful events and preserve failure auditing')) {
+        Invoke-PdsSecurityProcessCreationAuditPol -Expected $Original -Target $expected -PreserveFailure -Confirm:$false
+    }
+}
+
+function Restore-PdsSecurityProcessCreationSuccess {
+    [CmdletBinding(SupportsShouldProcess)]
+    param ([ValidateRange(1, 4)][int]$Applied, [ValidateRange(1, 4)][int]$Original)
+    $desired = if ($Original -eq 4) { 1 } else { $Original -bor 1 }
+    if ($Applied -ne $desired) { throw 'The recorded applied state is not the selected process creation hardening action.' }
+    if ($PSCmdlet.ShouldProcess('Process Creation audit policy', 'Restore the recorded audit options for this subcategory')) {
+        Invoke-PdsSecurityProcessCreationAuditPol -Expected $Applied -Target $Original -Confirm:$false
+    }
+}
+
 function New-PdsSecurityProcessCreationAdapter {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Constructs an in-memory typed action adapter; the approved transaction invokes its mutation callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'The coordinator consumes the fixed callback signatures and captures the supplied native dependencies in closures.')]
     param (
         [scriptblock]$ReadSnapshot = { Get-PdsSecurityProcessCreationSnapshot },
-        [scriptblock]$EnableSuccess = { param ($original) [Pds.Security.NativeAuditPolicy]::EnableProcessCreationSuccess([uint32]$original) },
-        [scriptblock]$RestoreSuccess = { param ($applied, $original) [Pds.Security.NativeAuditPolicy]::RestoreProcessCreationSuccess([uint32]$applied, [uint32]$original) }
+        [scriptblock]$EnableSuccess = { param ($original) Enable-PdsSecurityProcessCreationSuccess -Original $original -Confirm:$false },
+        [scriptblock]$RestoreSuccess = { param ($applied, $original) Restore-PdsSecurityProcessCreationSuccess -Applied $applied -Original $original -Confirm:$false }
     )
 
     $desired = { param ($original) if ($original -eq 4) { 1 } else { $original -bor 1 } }

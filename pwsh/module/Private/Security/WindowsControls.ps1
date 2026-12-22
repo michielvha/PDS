@@ -1,3 +1,15 @@
+function Get-PdsSecurityInactivityRegistryValue {
+    param ([Parameter(Mandatory)][Microsoft.Win32.RegistryKey]$Key)
+    if ('InactivityTimeoutSecs' -notin $Key.GetValueNames()) {
+        return [pscustomobject]@{ present = $false; value = $null; kind = $null }
+    }
+    [pscustomobject]@{
+        present = $true
+        value   = $Key.GetValue('InactivityTimeoutSecs', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        kind    = $Key.GetValueKind('InactivityTimeoutSecs').ToString()
+    }
+}
+
 function Get-PdsSecurityInactivityState {
     [CmdletBinding()]
     param ()
@@ -6,16 +18,7 @@ function Get-PdsSecurityInactivityState {
     try {
         $key = $baseKey.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System', $false)
         if (-not $key) { return [pscustomobject]@{ present = $false; value = $null; kind = $null } }
-        try {
-            if ('InactivityTimeoutSecs' -notin $key.GetValueNames()) {
-                return [pscustomobject]@{ present = $false; value = $null; kind = $null }
-            }
-            [pscustomobject]@{
-                present = $true
-                value   = $key.GetValue('InactivityTimeoutSecs', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                kind    = $key.GetValueKind('InactivityTimeoutSecs').ToString()
-            }
-        }
+        try { Get-PdsSecurityInactivityRegistryValue -Key $key }
         finally { $key.Dispose() }
     }
     finally { $baseKey.Dispose() }

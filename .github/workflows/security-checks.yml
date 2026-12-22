@@ -335,6 +335,36 @@ jobs:
               '\''
             '
 
+  linux-vm-capability:
+    name: Disposable Linux VM capability (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - name: Observe the native KVM interface for isolated guest qualification
+        shell: bash
+        run: |
+          sudo /usr/bin/python3 -E -s -B - <<'PY'
+          import fcntl
+          import json
+          import os
+          import platform
+          result = {"architecture": platform.machine(), "native_kvm": False}
+          try:
+              handle = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
+              try:
+                  version = fcntl.ioctl(handle, 0xAE00, 0)
+                  result.update(kvm_api_version=version, native_kvm=version == 12)
+              finally:
+                  os.close(handle)
+          except OSError as error:
+              result["unavailable_errno"] = error.errno
+          print(json.dumps(result))
+          PY
+
   windows-native:
     name: Windows security fixtures (${{ matrix.runner }})
     env:

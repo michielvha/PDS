@@ -13,6 +13,7 @@ BeforeAll {
     . (Join-Path $script:SecurityRoot 'WindowsStore.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsOperations.ps1')
     . (Join-Path $script:SecurityRoot 'WindowsProcessAuditAction.ps1')
+    . (Join-Path $script:SecurityRoot 'WindowsInactivityAction.ps1')
 }
 
 Describe 'PDS independent Windows control assessment' {
@@ -1179,11 +1180,15 @@ Describe 'PDS individually reversible Windows process creation audit' {
         try {
             # The known local ownership record is a fixture-only precondition on
             # a hosted disposable OS. Actual production ownership remains unknown.
-            if ($original -ne $fixtureBefore) { [Pds.Security.NativeAuditPolicy]::RestoreProcessCreationSuccess($original, [uint32]$fixtureBefore) }
+            if ($original -ne $fixtureBefore) { Restore-PdsSecurityProcessCreationSuccess -Applied $original -Original $fixtureBefore -Confirm:$false }
             (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $fixtureBefore
             $metadata = [pscustomobject]@{ ownership = 'local'; policy_binding = 'a' * 64; scope = 'disposable-native-fixture' }
             $snapshot = { [pscustomobject]@{ present = $true; value = [Pds.Security.NativeAuditPolicy]::ReadProcessCreationFlags(); metadata = $metadata } }.GetNewClosure()
-            $adapter = New-PdsSecurityProcessCreationAdapter -ReadSnapshot $snapshot
+            $enableCommand = Get-Command Enable-PdsSecurityProcessCreationSuccess -ErrorAction Stop
+            $restoreCommand = Get-Command Restore-PdsSecurityProcessCreationSuccess -ErrorAction Stop
+            $enable = { param ($previous) & $enableCommand -Original $previous -Confirm:$false }.GetNewClosure()
+            $restore = { param ($applied, $previous) & $restoreCommand -Applied $applied -Original $previous -Confirm:$false }.GetNewClosure()
+            $adapter = New-PdsSecurityProcessCreationAdapter -ReadSnapshot $snapshot -EnableSuccess $enable -RestoreSuccess $restore
             $action = Get-PdsSecurityProcessCreationPlanAction -Adapter $adapter
             Write-PdsSecurityArtifact -Directory $directory -Name 'fixture-operation.lock' -Content ([byte[]]@())
             $handle = [Pds.Security.NativePath]::OpenInput((Join-Path $directory.Path 'fixture-operation.lock'), $true)
@@ -1225,10 +1230,10 @@ Describe 'PDS individually reversible Windows process creation audit' {
             $current = Get-PdsSecurityProcessCreationAuditMask
             try {
                 if ($original -eq $fixtureAfter -and $current -eq $fixtureBefore) {
-                    [Pds.Security.NativeAuditPolicy]::EnableProcessCreationSuccess([uint32]$fixtureBefore)
+                    Enable-PdsSecurityProcessCreationSuccess -Original $fixtureBefore -Confirm:$false
                 }
                 elseif ($original -eq $fixtureBefore -and $current -eq $fixtureAfter) {
-                    [Pds.Security.NativeAuditPolicy]::RestoreProcessCreationSuccess([uint32]$fixtureAfter, $original)
+                    Restore-PdsSecurityProcessCreationSuccess -Applied $fixtureAfter -Original $original -Confirm:$false
                 }
             }
             catch { Write-Verbose 'The disposable fixture will independently attempt its original audit settings.' }
@@ -1243,6 +1248,106 @@ Describe 'PDS individually reversible Windows process creation audit' {
                 $LASTEXITCODE | Should -Be 0
             }
             (Get-PdsSecurityProcessCreationAuditMask) | Should -Be $original
+        }
+    }
+}
+
+Describe 'PDS individually reversible Windows inactivity policy' {
+    It 'refuses unknown ownership and retains an already stricter nonzero value' {
+        $fixture = [pscustomobject]@{ present = $true; value = 300; metadata = [pscustomobject]@{ key_present = $true; kind = 'DWord'; ownership = 'unknown'; policy_binding = $null } }
+        $adapter = New-PdsSecurityInactivityAdapter -ReadSnapshot ({ $fixture }.GetNewClosure())
+        { Get-PdsSecurityInactivityPlanAction -Adapter $adapter -Limit 900 } | Should -Throw
+        $fixture.metadata.ownership = 'local'
+        $fixture.metadata.policy_binding = 'a' * 64
+        $action = Get-PdsSecurityInactivityPlanAction -Adapter $adapter -Limit 900
+        (& ($adapter.Satisfied) $action $fixture) | Should -BeTrue
+        (& ($adapter.RecognizeInterrupted) $action 'fixture' $fixture) | Should -BeFalse
+    }
+
+    It 'sets the native DWORD inactivity limit and exactly restores absent and present disposable fixture values' -Skip:(-not $IsWindows -or $env:PDS_SECURITY_NATIVE_LOCAL_POLICY -ne '1') {
+        $initial = Get-PdsSecurityInactivitySnapshot
+        if (-not $initial.metadata.key_present -or ($initial.present -and ($initial.metadata.kind -cne 'DWord' -or $initial.value -lt 0))) {
+            Set-ItResult -Skipped -Because 'The native inactivity source has no exactly restorable representation.'
+            return
+        }
+        $management = Get-PdsSecurityWindowsManagementEvidence
+        if ($management.domain_join -notin @('workgroup', 'unjoined') -or $management.mdm -eq 'registered') {
+            Set-ItResult -Skipped -Because 'The disposable Windows fixture has a management ownership conflict.'
+            return
+        }
+        $parent = Open-PdsSecurityDirectory -Path $TestDrive -Private
+        try { $directory = New-PdsSecurityRunDirectory -Directory $parent -Name 'native-inactivity-transaction' }
+        finally { Close-PdsSecurityDirectory -Directory $parent }
+        $handle = $null
+        $registryPath = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+        $fixtureWrite = {
+            param ([bool]$present, [AllowNull()]$value)
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+            try {
+                $key = $base.OpenSubKey($registryPath, $true)
+                try {
+                    if ($present) { $key.SetValue('InactivityTimeoutSecs', [int]$value, [Microsoft.Win32.RegistryValueKind]::DWord) }
+                    else { $key.DeleteValue('InactivityTimeoutSecs', $false) }
+                }
+                finally { $key.Dispose() }
+            }
+            finally { $base.Dispose() }
+        }.GetNewClosure()
+        try {
+            # This ownership assertion is confined to the hosted disposable VM.
+            # Production native evidence still requires independent local provenance.
+            $readCommand = Get-Command Get-PdsSecurityInactivitySnapshot -ErrorAction Stop
+            $setCommand = Get-Command Set-PdsSecurityInactivityControl -ErrorAction Stop
+            $restoreCommand = Get-Command Restore-PdsSecurityInactivityControl -ErrorAction Stop
+            $read = {
+                $state = & $readCommand
+                $state.metadata.ownership = 'local'
+                $state.metadata.policy_binding = 'a' * 64
+                $state
+            }.GetNewClosure()
+            $set = { param ($before, $limit) & $setCommand -Before $before -Limit $limit -Confirm:$false }.GetNewClosure()
+            $restore = { param ($before, $expected) & $restoreCommand -Before $before -Expected $expected -Confirm:$false }.GetNewClosure()
+            $adapter = New-PdsSecurityInactivityAdapter -ReadSnapshot $read -SetLimit $set -RestoreLimit $restore
+            Write-PdsSecurityArtifact -Directory $directory -Name 'fixture-operation.lock' -Content ([byte[]]@())
+            $handle = [Pds.Security.NativePath]::OpenInput((Join-Path $directory.Path 'fixture-operation.lock'), $true)
+            $digest = 'a' * 64
+            $context = [pscustomobject]@{
+                host_binding = $digest; scope = [pscustomobject]@{ kind = 'machine'; principal = $null; privilege = 'elevated' }
+                policy = [pscustomobject]@{ id = 'inactivity-fixture'; revision = '1'; digest = $digest }; report_id = 'fixture-report'; report_digest = $digest
+                tools = @([pscustomobject]@{ id = 'pds'; version = '1'; content_digest = $digest })
+            }
+            $store = Get-PdsSecurityTransactionStoreInternal -Directory $directory -LockHandle $handle -Context ({ $context }.GetNewClosure()) -AdapterFor ({ $adapter }.GetNewClosure())
+            foreach ($state in @([pscustomobject]@{ present = $false; value = $null }, [pscustomobject]@{ present = $true; value = 1800 })) {
+                & $fixtureWrite $state.present $state.value
+                $fixture = & $read
+                $action = Get-PdsSecurityInactivityPlanAction -Adapter $adapter -Limit 900
+                $plan = [pscustomobject]@{
+                    schema_version = 1; plan_id = 'inactivity-' + [Guid]::NewGuid().ToString('N'); created_at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                    host_binding = $context.host_binding; scope = $context.scope; policy = $context.policy; report_id = $context.report_id; report_digest = $context.report_digest
+                    tools = $context.tools; actions = @($action)
+                }
+                $approval = Register-PdsSecurityPlanInternal -Store $store -Plan $plan
+                Invoke-PdsSecurityPlanInternal -Store $store -PlanId $plan.plan_id -ApprovedDigest $approval -WhatIf | Out-Null
+                (Test-PdsSecurityTransactionEquality (& $read) $fixture) | Should -BeTrue
+                $transaction = Invoke-PdsSecurityPlanInternal -Store $store -PlanId $plan.plan_id -ApprovedDigest $approval -Confirm:$false
+                try {
+                    $transaction.state | Should -Be 'verified'
+                    (Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'InactivityTimeoutSecs' -ErrorAction Stop) | Should -Be 900
+                    (Get-PdsSecurityInactivityState).kind | Should -Be 'DWord'
+                }
+                finally { (Undo-PdsSecurityPlanInternal -Store $store -TransactionId $transaction.transaction_id -Confirm:$false).state | Should -Be 'rolled_back' }
+                (Test-PdsSecurityTransactionEquality (& $read) $fixture) | Should -BeTrue
+            }
+        }
+        finally {
+            if ($handle) { $handle.Dispose() }
+            Close-PdsSecurityDirectory -Directory $directory
+            $current = Get-PdsSecurityInactivitySnapshot
+            if (-not (Test-PdsSecurityTransactionEquality $current $initial) -and $current.metadata.key_present -and
+                (-not $current.present -or ($current.metadata.kind -ceq 'DWord' -and $current.value -in @(900, 1800)))) {
+                & $fixtureWrite $initial.present $initial.value
+            }
+            (Test-PdsSecurityTransactionEquality (Get-PdsSecurityInactivitySnapshot) $initial) | Should -BeTrue
         }
     }
 }
