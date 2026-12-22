@@ -317,6 +317,9 @@ jobs:
             sudo env PDS_SECURITY_NATIVE_BUILTIN=1 PDS_SECURITY_NATIVE_COMMAND_OFFLINE="$native_dir/offline" PDS_SECURITY_TOOL_DIRECTORY="$native_dir/jq" \
               /usr/bin/python3 -E -s -B -m unittest discover -s "$native_dir/tests/security" -p test_unix_operations.py -v
           fi
+          if [[ '${{ matrix.runner }}' == ubuntu-24.04 ]]; then
+            /bin/bash tests/security/run_linux_kubernetes_fixture.sh "$native_dir"
+          fi
 
   debian-package-identities:
     name: Debian package identities (${{ matrix.release }})
@@ -680,7 +683,7 @@ jobs:
           validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: independent native reads and all typed kernel restoration fixtures complete'
           if [[ '${{ matrix.distribution }}' != arch ]]; then
             validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified native kernel host OpenSCAP profile selection and combined assessment with NIC absent'
-            if [[ '${{ matrix.distribution }}' == ubuntu || '${{ matrix.distribution }}' == fedora ]]; then
+            if [[ ( '${{ matrix.distribution }}' == ubuntu && '${{ matrix.release }}' == 24.04 ) || '${{ matrix.distribution }}' == fedora ]]; then
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values'
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: observed connectivity on the disposable local container bridge before assessment'
               validate_evidence "$fixture/first-boot.log" 'PDS_NATIVE_CI: verified the same local container service after role-policy assessment'

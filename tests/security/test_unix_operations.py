@@ -197,6 +197,9 @@ class UnixOperationTests(unittest.TestCase):
         original = forwarding()
         local = local_host("server", "workload-policy-fixture")
         profiles = [profile for profile in discover_profiles(local) if profile.get("role_advisories")]
+        role = os.environ.get("PDS_SECURITY_NATIVE_WORKLOAD_ROLE")
+        if role:
+            profiles = [profile for profile in profiles if profile["role"] == role]
         self.assertTrue(profiles)
         for profile in profiles:
             with self.subTest(role=profile["role"]):

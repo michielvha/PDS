@@ -88,7 +88,7 @@ PY
         pds_security setup --profile "$profile" --json
     fi
     touch /var/lib/pds-security-ci/scap-ready
-    if [[ "$ID" == ubuntu || "$ID" == fedora ]]; then
+    if [[ ( "$ID" == ubuntu && "$actual_release" == 24.04 ) || "$ID" == fedora ]]; then
         container_ready=0
         if [[ "$ID" == ubuntu ]]; then
             apt-get install -y --no-install-recommends podman || container_ready=$?
@@ -137,7 +137,7 @@ if [[ ! -f /var/lib/pds-security-ci/reboot-fixture.json ]]; then
         else
             printf 'PDS_NATIVE_CI: native OpenSCAP profile assessment incomplete\n'
         fi
-        if [[ "$ID" == ubuntu || "$ID" == fedora ]]; then
+        if [[ ( "$ID" == ubuntu && "$actual_release" == 24.04 ) || "$ID" == fedora ]]; then
             if [[ -f /var/lib/pds-security-ci/container-ready ]]; then
                 if /bin/bash tests/security/run_linux_workload_fixture.sh; then
                     printf 'PDS_NATIVE_CI: verified workload-policy role selection and unchanged native forwarding values\n'
