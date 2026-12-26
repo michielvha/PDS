@@ -506,6 +506,7 @@ None. The owner selected Linux, Windows and macOS and individually verified, rev
 | 2026-12-19 | R-2 | spec | `fc7f065d37e574b749de9f09cad086a998e25410` | unknown | procedural | Two blocking and three should-fix findings; all applied in revision. Model identity not attested. |
 | 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | unknown | procedural | No findings. Model identity not attested. |
 | 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | n/a | n/a | accepted by owner |
+| 2026-12-26 | R-4 | spec | `a838a830726e88786772d77aff1ea43bb0b0bd13` | unknown | procedural | Three should-fix findings. Model identity not attested. |
 
 ### R-1
 
@@ -605,6 +606,29 @@ PROPOSAL: Include dependency update discovery and verification in the design and
 ### R-3
 
 NO FINDINGS
+
+### R-4
+
+FINDING: F-01
+KIND: factual
+SEVERITY: should-fix
+WHERE: Scope, administrator-selected profiles; Design, Policy and compatibility and Remediation and transaction boundaries; Test Plan, AC-01, AC-02 and AC-09; Tasks, T2, T78 through T82 and T16
+EVIDENCE: The design requires refusal when the selected role conflicts with the detected host. `bash/common/security/operations.py:66-74` supplies the policy's own role to `local_host`, which copies it into the host identity at `bash/common/security/profile_discovery.py:48-64`. `bash/common/security/unix_remediation.py:68-73` repeats this with the report's role. `tests/security/test_support.py:113-120` compares two deliberately different inputs. That test can pass even if the public command accepts a server policy on a running Kubernetes node.
+PROPOSAL: Add a public conflict test on the existing workload fixture that selects an incompatible role and proves refusal before mutation. Verify the independent workload evidence again at apply time, including a workload that starts after planning.
+
+FINDING: F-02
+KIND: factual
+SEVERITY: should-fix
+WHERE: Design, Required delivery support matrix, Policy and compatibility and Reports, evidence and drift; Test Plan, AC-01, AC-02 and AC-12; Tasks, T68 and T16
+EVIDENCE: `pwsh/module/Private/Security/Profiles.ps1:47-64` accepts both `ServerStandard` and `ServerStandardEval` and records only `Standard Desktop Experience`. `bash/common/security/data/support-matrix.json:433-446` contains one edition label. The unsupported-edition tests in `pwsh/tests/SecurityCompliance.Tests.ps1:607-629` cover Home and an unknown release, leaving the two native server identities indistinguishable in the qualification evidence.
+PROPOSAL: Preserve the observed native edition ID alongside the baseline selection and test both server IDs. Keep evaluation evidence distinct from the required Standard host evidence.
+
+FINDING: F-03
+KIND: factual
+SEVERITY: should-fix
+WHERE: Tasks, T74, especially the Debian evidence at `docs/internal/plans/security-compliance.md:442`
+EVIDENCE: T74 attributes all seven public operations to a custom PDS and Lynis policy. `git show 99a60de:tests/security/test_unix_operations.py` shows the combined policy at lines 81-101 and a new PDS-only remediation policy at lines 205-220. The current fixture makes the same split at `tests/security/test_unix_operations.py:85-126,316-331`. The combined assessment can succeed even if its report cannot drive a plan.
+PROPOSAL: Record the two policy scopes separately and exercise the approved transaction from the combined report before claiming that workflow for both providers.
 
 ## Sources
 
