@@ -110,7 +110,7 @@ jobs:
       # Each attempt names its own artifact: deploy-pages refuses a run that holds
       # two artifacts with one name, which a rerun of this job would otherwise make.
       - name: Upload the Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: pages
           name: github-pages-${{ github.run_attempt }}
@@ -167,7 +167,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Publish the Release
-        uses: vhco-pro/gh-release-action@7d87a95717a08e5ada8b7291ab06813cd36427ef # v0.2.0
+        uses: vhco-pro/gh-release-action@c32e84265cb1f7ec228e9b7d75bed9e358076b6f # v0.2.3
         with:
           tag: ${{ needs.guard.outputs.tag }}
           files: |
