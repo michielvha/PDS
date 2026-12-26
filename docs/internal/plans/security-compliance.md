@@ -517,6 +517,7 @@ None. The owner selected Linux, Windows and macOS and individually verified, rev
 | 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | n/a | n/a | accepted by owner |
 | 2026-12-26 | R-4 | spec | `a838a830726e88786772d77aff1ea43bb0b0bd13` | unknown | procedural | Three should-fix findings. Model identity not attested. |
 | 2026-12-26 | R-5 | spec | `28d49dc9b176cd3188f017fa9a7a1156277f131a` | unknown | procedural | Two should-fix findings. Model identity not attested. |
+| 2026-12-26 | R-6 | spec | `1a9a31b04ba69f568eb175cee273eaf844a0b0bb` | unknown | procedural | No findings. Model identity not attested. |
 
 ### R-1
 
@@ -655,6 +656,10 @@ SEVERITY: should-fix
 WHERE: Tasks, introductory evidence note, T74 and T86
 EVIDENCE: The new note at `docs/internal/plans/security-compliance.md:209` correctly distinguishes the combined assessment from the PDS-only remediation policy. The checked T74 evidence at line 447 still attributes all seven operations to a custom PDS/Lynis policy. `git show 99a60de:tests/security/test_unix_operations.py` shows the combined assessment at lines 81-101 and a separately generated PDS-only remediation policy at lines 205-220. The current fixture makes the same split at `tests/security/test_unix_operations.py:85-126,316-331`.
 PROPOSAL: Correct the T74 evidence where the combined transaction is claimed. Keep T86 open until the approved transaction and rollback use the combined report.
+
+### R-6
+
+NO FINDINGS
 
 ## Sources
 
