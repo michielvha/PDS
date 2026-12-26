@@ -516,6 +516,7 @@ None. The owner selected Linux, Windows and macOS and individually verified, rev
 | 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | unknown | procedural | No findings. Model identity not attested. |
 | 2026-12-19 | R-3 | spec | `5ec56ba06116987b546dc9129c8f12971a20e319` | n/a | n/a | accepted by owner |
 | 2026-12-26 | R-4 | spec | `a838a830726e88786772d77aff1ea43bb0b0bd13` | unknown | procedural | Three should-fix findings. Model identity not attested. |
+| 2026-12-26 | R-5 | spec | `28d49dc9b176cd3188f017fa9a7a1156277f131a` | unknown | procedural | Two should-fix findings. Model identity not attested. |
 
 ### R-1
 
@@ -638,6 +639,22 @@ SEVERITY: should-fix
 WHERE: Tasks, T74, especially the Debian evidence at `docs/internal/plans/security-compliance.md:442`
 EVIDENCE: T74 attributes all seven public operations to a custom PDS and Lynis policy. `git show 99a60de:tests/security/test_unix_operations.py` shows the combined policy at lines 81-101 and a new PDS-only remediation policy at lines 205-220. The current fixture makes the same split at `tests/security/test_unix_operations.py:85-126,316-331`. The combined assessment can succeed even if its report cannot drive a plan.
 PROPOSAL: Record the two policy scopes separately and exercise the approved transaction from the combined report before claiming that workflow for both providers.
+
+### R-5
+
+FINDING: F-01
+KIND: factual
+SEVERITY: should-fix
+WHERE: Design, Required delivery support matrix and Installation, data and upgrades; Test Plan, AC-01 and AC-02; Tasks, T4, T68 and T83
+EVIDENCE: The revised workstation row and the paragraph at `docs/internal/plans/security-compliance.md:100-104` specify the Microsoft 26H2 reference and native PDS controls because the matching HardeningKitty lists are unavailable. T68 at line 410 still requires the Windows built-in profile to include signed HardeningKitty content. The existing workstation entry at `bash/common/security/data/support-matrix.json:387-430` includes both providers, and `pwsh/module/Private/Security/WindowsProfileMaterialization.ps1:26-45` marks every included HardeningKitty rule required. An implementation following T68 could carry the old lists forward and make them mandatory on 26H2.
+PROPOSAL: Limit T68’s signed HardeningKitty requirement to the matched server profiles. Require T83 to verify the exact workstation provider set and refuse a policy that substitutes a 25H2 list.
+
+FINDING: F-02
+KIND: factual
+SEVERITY: should-fix
+WHERE: Tasks, introductory evidence note, T74 and T86
+EVIDENCE: The new note at `docs/internal/plans/security-compliance.md:209` correctly distinguishes the combined assessment from the PDS-only remediation policy. The checked T74 evidence at line 447 still attributes all seven operations to a custom PDS/Lynis policy. `git show 99a60de:tests/security/test_unix_operations.py` shows the combined assessment at lines 81-101 and a separately generated PDS-only remediation policy at lines 205-220. The current fixture makes the same split at `tests/security/test_unix_operations.py:85-126,316-331`.
+PROPOSAL: Correct the T74 evidence where the combined transaction is claimed. Keep T86 open until the approved transaction and rollback use the combined report.
 
 ## Sources
 
